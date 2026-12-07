@@ -43,8 +43,7 @@ class RemoteConfigService {
   static const _cacheKey = 'elite-center:remote-config:last-good';
   static const _bootstrapUrl = String.fromEnvironment(
     'REMOTE_CONFIG_URL',
-    defaultValue:
-        'https://elite-center-server.onrender.com/config.json',
+    defaultValue: 'https://elite-center-backend.onrender.com/config.json',
   );
   static const _requestTimeout = Duration(seconds: 8);
   static const _minimumSupportedConfigVersion = 1;
@@ -55,7 +54,7 @@ class RemoteConfigService {
   RemoteAppConfig get _fallback => const RemoteAppConfig(
     configVersion: 1,
     environment: 'production',
-    apiBaseUrl: 'https://elite-center-server.onrender.com',
+    apiBaseUrl: 'https://elite-center-backend.onrender.com',
     firebase: <String, dynamic>{},
     google: <String, dynamic>{},
     features: <String, dynamic>{

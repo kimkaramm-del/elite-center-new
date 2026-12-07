@@ -41,20 +41,27 @@ class _HomeScreenState extends State<HomeScreen> {
     List<JsonMap> news = <JsonMap>[];
     Object? catalogError;
     Object? newsError;
-    try {
-      catalog = await EliteApi.instance.catalog(forceRefresh: forceRefresh);
-    } catch (error) {
-      catalogError = error;
-    }
-    try {
-      news = asJsonList(
-        asJsonMap(
-          await EliteApi.instance.news(forceRefresh: forceRefresh),
-        )['items'],
-      );
-    } catch (error) {
-      newsError = error;
-    }
+    final catalogFuture = EliteApi.instance
+        .catalog(forceRefresh: forceRefresh)
+        .then<JsonMap>(
+          (value) => value,
+          onError: (Object error) {
+            catalogError = error;
+            return catalog;
+          },
+        );
+    final newsFuture = EliteApi.instance
+        .news(forceRefresh: forceRefresh)
+        .then<JsonMap>(
+          (value) => value,
+          onError: (Object error) {
+            newsError = error;
+            return <String, dynamic>{'items': <dynamic>[]};
+          },
+        );
+    final results = await Future.wait<JsonMap>([catalogFuture, newsFuture]);
+    catalog = results[0];
+    news = asJsonList(asJsonMap(results[1])['items']);
     return _HomeData(catalog, news, catalogError, newsError);
   }
 
@@ -89,7 +96,9 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       }
       final data = snapshot.data!;
-      final grades = asJsonList(data.catalog['grades']);
+      final grades = collapseBaccalaureateGrades(
+        asJsonList(data.catalog['grades']),
+      );
       final visibleGrades = grades.where(_matchesGrade).toList();
       final settings = asJsonMap(data.catalog['settings']);
       if (grades.isEmpty && data.catalogError != null) {
@@ -104,6 +113,9 @@ class _HomeScreenState extends State<HomeScreen> {
         0,
         (total, grade) => total + asJsonList(grade['subjects']).length,
       );
+      final textScale = MediaQuery.textScalerOf(
+        context,
+      ).scale(1).clamp(1.0, 1.6);
       final teachers = <String>{};
       for (final grade in grades) {
         for (final subject in asJsonList(grade['subjects'])) {
@@ -182,11 +194,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 itemCount: visibleGrades.length,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
-                  childAspectRatio: 1.28,
+                  childAspectRatio: 1 / textScale,
                 ),
                 itemBuilder: (context, index) =>
                     _GradeCard(grade: visibleGrades[index], index: index),
@@ -272,6 +284,13 @@ class _HomeScreenState extends State<HomeScreen> {
       grade['name'],
       grade['stage'],
       ...asJsonList(grade['subjects']).map((subject) => subject['name']),
+      ...asJsonList(grade['bacVariants']).expand(
+        (variant) => [
+          variant['title'],
+          variant['name'],
+          ...asJsonList(variant['subjects']).map((subject) => subject['name']),
+        ],
+      ),
     ].whereType<String>().join(' ').toLowerCase();
     return searchableText.contains(query);
   }
@@ -325,7 +344,37 @@ class _HomeData {
   final Object? newsError;
 }
 
-class _WelcomeHeader extends StatelessWidget {
+List<JsonMap> collapseBaccalaureateGrades(List<JsonMap> grades) {
+  final baccalaureateVariants = grades.where((grade) {
+    final title = '${grade['title'] ?? grade['name'] ?? ''}';
+    return title.contains('البكالوريا');
+  }).toList();
+  final baccalaureate = baccalaureateVariants.isEmpty
+      ? null
+      : baccalaureateVariants.first;
+  final collapsed = grades.where((grade) {
+    final title = '${grade['title'] ?? grade['name'] ?? ''}';
+    return !title.contains('البكالوريا');
+  }).toList();
+  if (baccalaureateVariants.isEmpty) return collapsed;
+  final subjects = <dynamic>[
+    for (final variant in baccalaureateVariants)
+      ...asJsonList(variant['subjects']),
+  ];
+  collapsed.add(<String, dynamic>{
+    'id': baccalaureate?['id'] ?? 12,
+    'name': 'البكالوريا',
+    'title': 'البكالوريا',
+    'stage': 'المرحلة الثانوية',
+    'subjects': subjects,
+    'bacVariants': baccalaureateVariants
+        .map((grade) => Map<String, dynamic>.from(grade))
+        .toList(),
+  });
+  return collapsed;
+}
+
+class _WelcomeHeader extends StatefulWidget {
   const _WelcomeHeader({
     required this.centerName,
     required this.student,
@@ -335,6 +384,40 @@ class _WelcomeHeader extends StatelessWidget {
   final String centerName;
   final JsonMap? student;
   final VoidCallback onOpenStudentArea;
+
+  @override
+  State<_WelcomeHeader> createState() => _WelcomeHeaderState();
+}
+
+class _WelcomeHeaderState extends State<_WelcomeHeader>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _gridController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2800),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _gridController.repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      if (_gridController.isAnimating) _gridController.stop();
+      if (_gridController.value != 0) _gridController.value = 0;
+    } else if (!_gridController.isAnimating) {
+      _gridController.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _gridController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -357,6 +440,18 @@ class _WelcomeHeader extends StatelessWidget {
       borderRadius: BorderRadius.circular(26),
       child: Stack(
         children: [
+          Positioned.fill(
+            child: AnimatedBuilder(
+              animation: _gridController,
+              builder: (context, _) => CustomPaint(
+                painter: _ElectricalGridPainter(
+                  progress: MediaQuery.disableAnimationsOf(context)
+                      ? 0
+                      : _gridController.value,
+                ),
+              ),
+            ),
+          ),
           PositionedDirectional(
             end: -58,
             top: -72,
@@ -387,13 +482,16 @@ class _WelcomeHeader extends StatelessWidget {
                           color: EliteColors.gold.withValues(alpha: .55),
                         ),
                       ),
-                      child: Image.asset(
-                        'assets/elite-logo.webp',
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => const Icon(
-                          Icons.school_rounded,
-                          color: EliteColors.gold,
-                          size: 28,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(11),
+                        child: Image.asset(
+                          'assets/elite-logo.webp',
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.school_rounded,
+                            color: EliteColors.gold,
+                            size: 28,
+                          ),
                         ),
                       ),
                     ),
@@ -403,7 +501,7 @@ class _WelcomeHeader extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            centerName,
+                            widget.centerName,
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(color: Colors.white),
                           ),
@@ -420,8 +518,8 @@ class _WelcomeHeader extends StatelessWidget {
                       ),
                     ),
                     IconButton.filledTonal(
-                      onPressed: onOpenStudentArea,
-                      tooltip: student == null
+                      onPressed: widget.onOpenStudentArea,
+                      tooltip: widget.student == null
                           ? 'تسجيل الدخول'
                           : 'مساحة الطالب',
                       style: IconButton.styleFrom(
@@ -429,7 +527,7 @@ class _WelcomeHeader extends StatelessWidget {
                         foregroundColor: Colors.white,
                       ),
                       icon: Icon(
-                        student == null
+                        widget.student == null
                             ? Icons.person_outline_rounded
                             : Icons.space_dashboard_rounded,
                       ),
@@ -438,15 +536,25 @@ class _WelcomeHeader extends StatelessWidget {
                 ),
                 const SizedBox(height: 24),
                 Text(
-                  student == null
+                  widget.student == null
                       ? 'رحلتك التعليمية\nتبدأ بخطوة.'
-                      : 'أهلاً بعودتك،\n${student?['studentName'] ?? 'طالبنا العزيز'}',
+                      : 'أهلاً بعودتك،\n${widget.student?['studentName'] ?? 'طالبنا العزيز'}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(
                     context,
                   ).textTheme.headlineMedium?.copyWith(color: Colors.white),
                 ),
+                if (widget.student != null &&
+                    widget.student!['performancePercentile'] is num) ...[
+                  const SizedBox(height: 7),
+                  DataPill(
+                    icon: Icons.emoji_events_outlined,
+                    label:
+                        'أفَضَل من ${(widget.student!['performancePercentile'] as num).round()}٪ من طلاب الصف',
+                    color: EliteColors.goldPale,
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Text(
                   'اكتشف صفك وموادك، وتابع كل ما يساعدك على التقدم.',
@@ -456,9 +564,11 @@ class _WelcomeHeader extends StatelessWidget {
                 ),
                 const SizedBox(height: 17),
                 FilledButton.icon(
-                  onPressed: onOpenStudentArea,
+                  onPressed: widget.onOpenStudentArea,
                   icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                  label: Text(student == null ? 'دخول الطالب' : 'مساحة الطالب'),
+                  label: Text(
+                    widget.student == null ? 'دخول الطالب' : 'مساحة الطالب',
+                  ),
                   style: FilledButton.styleFrom(
                     backgroundColor: Colors.white,
                     foregroundColor: EliteColors.wine,
@@ -476,52 +586,114 @@ class _WelcomeHeader extends StatelessWidget {
   );
 }
 
+class _ElectricalGridPainter extends CustomPainter {
+  const _ElectricalGridPainter({required this.progress});
+
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = EliteColors.goldPale.withValues(alpha: .075)
+      ..strokeWidth = .7;
+    const spacing = 32.0;
+    for (double x = -spacing; x < size.width + spacing; x += spacing) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y < size.height + spacing; y += spacing) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    final circuitPaint = Paint()
+      ..color = EliteColors.goldPale.withValues(alpha: .20)
+      ..strokeWidth = 1.1
+      ..style = PaintingStyle.stroke;
+    final paths = [
+      Offset(size.width * .08, size.height * .36),
+      Offset(size.width * .28, size.height * .36),
+      Offset(size.width * .28, size.height * .62),
+      Offset(size.width * .52, size.height * .62),
+      Offset(size.width * .52, size.height * .28),
+      Offset(size.width * .86, size.height * .28),
+    ];
+    final path = Path()..moveTo(paths.first.dx, paths.first.dy);
+    for (final point in paths.skip(1)) {
+      path.lineTo(point.dx, point.dy);
+    }
+    canvas.drawPath(path, circuitPaint);
+
+    final pulseDistance = (progress * (size.width * 1.1)).clamp(
+      0.0,
+      size.width * 1.1,
+    );
+    final pulseOffset = Offset(paths.first.dx + pulseDistance, paths.first.dy);
+    final pulsePaint = Paint()
+      ..color = EliteColors.goldPale.withValues(alpha: .82)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+    canvas.drawCircle(pulseOffset, 3.2, pulsePaint);
+
+    for (final point in [paths[1], paths[3], paths[5]]) {
+      canvas.drawCircle(
+        point,
+        2.2,
+        Paint()..color = EliteColors.goldPale.withValues(alpha: .60),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ElectricalGridPainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
+
 class _SystemStatus extends StatelessWidget {
   const _SystemStatus({required this.label});
 
   final String label;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: EliteColors.line),
-    ),
-    child: Row(
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(
-            color: EliteColors.gold,
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: EliteColors.gold.withValues(alpha: .3),
-                blurRadius: 7,
-                spreadRadius: 1,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: EliteColors.ink,
-              fontSize: 11,
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: EliteColors.line),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: EliteColors.gold,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: EliteColors.gold.withValues(alpha: .3),
+                  blurRadius: 7,
+                  spreadRadius: 1,
+                ),
+              ],
             ),
           ),
-        ),
-        const SizedBox(width: 8),
-      ],
-    ),
-  );
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: EliteColors.ink,
+                fontSize: 11,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+    );
+  }
 }
 
 class _StatStrip extends StatelessWidget {
@@ -536,31 +708,37 @@ class _StatStrip extends StatelessWidget {
   final int teachers;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(vertical: 15),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: EliteColors.line),
-    ),
-    child: Row(
-      children: [
-        _StatItem(icon: Icons.school_outlined, value: '$grades', label: 'صفوف'),
-        const _Divider(),
-        _StatItem(
-          icon: Icons.auto_stories_outlined,
-          value: '$subjects',
-          label: 'مادة',
-        ),
-        const _Divider(),
-        _StatItem(
-          icon: Icons.workspace_premium_outlined,
-          value: '$teachers',
-          label: 'مدرس',
-        ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 15),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: EliteColors.line),
+      ),
+      child: Row(
+        children: [
+          _StatItem(
+            icon: Icons.school_outlined,
+            value: '$grades',
+            label: 'صفوف',
+          ),
+          const _Divider(),
+          _StatItem(
+            icon: Icons.auto_stories_outlined,
+            value: '$subjects',
+            label: 'مادة',
+          ),
+          const _Divider(),
+          _StatItem(
+            icon: Icons.workspace_premium_outlined,
+            value: '$teachers',
+            label: 'مدرس',
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _StatItem extends StatelessWidget {
@@ -575,34 +753,36 @@ class _StatItem extends StatelessWidget {
   final String label;
 
   @override
-  Widget build(BuildContext context) => Expanded(
-    child: Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 15, color: EliteColors.gold),
-            const SizedBox(width: 5),
-            Text(
-              value,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: EliteColors.wine,
-                fontSize: 20,
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: EliteColors.gold),
+              const SizedBox(width: 5),
+              Text(
+                value,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: EliteColors.wine,
+                  fontSize: 20,
+                ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 3),
-        Text(
-          label,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
+            ],
           ),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(height: 3),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Divider extends StatelessWidget {
@@ -652,12 +832,17 @@ class _GradeCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(19),
         child: InkWell(
           borderRadius: BorderRadius.circular(19),
-          onTap: () => showModalBottomSheet<void>(
-            context: context,
-            isScrollControlled: true,
-            backgroundColor: EliteColors.paper,
-            builder: (_) => _GradeDetails(grade: grade),
-          ),
+          onTap: () {
+            final variants = asJsonList(grade['bacVariants']);
+            showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: EliteColors.paper,
+              builder: (_) => variants.isEmpty
+                  ? _GradeDetails(grade: grade)
+                  : _BaccalaureateDetails(variants: variants),
+            );
+          },
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -687,7 +872,7 @@ class _GradeCard extends StatelessWidget {
                         ),
                         child: Text(
                           '${grade['id'] ?? ''}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: EliteColors.goldPale,
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -696,7 +881,7 @@ class _GradeCard extends StatelessWidget {
                       ),
                     ),
                     const Spacer(),
-                    const Icon(
+                    Icon(
                       Icons.arrow_outward_rounded,
                       size: 16,
                       color: EliteColors.muted,
@@ -704,11 +889,19 @@ class _GradeCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
-                Text(
-                  grade['title'] as String? ?? grade['name'] as String? ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium,
+                Hero(
+                  tag: 'grade-title-${grade['id']}',
+                  child: Material(
+                    color: Colors.transparent,
+                    child: Text(
+                      grade['title'] as String? ??
+                          grade['name'] as String? ??
+                          '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -756,9 +949,15 @@ class _GradeDetails extends StatelessWidget {
             ),
             const SectionLabel('المسار الدراسي'),
             const SizedBox(height: 6),
-            Text(
-              grade['title'] as String? ?? '',
-              style: Theme.of(context).textTheme.headlineMedium,
+            Hero(
+              tag: 'grade-title-${grade['id']}',
+              child: Material(
+                color: Colors.transparent,
+                child: Text(
+                  grade['title'] as String? ?? '',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+              ),
             ),
             const SizedBox(height: 4),
             Text(
@@ -796,73 +995,168 @@ class _GradeDetails extends StatelessWidget {
   }
 }
 
+class _BaccalaureateDetails extends StatelessWidget {
+  const _BaccalaureateDetails({required this.variants});
+
+  final List<JsonMap> variants;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 38,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 20),
+              decoration: BoxDecoration(
+                color: EliteColors.line,
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+          const SectionLabel('البكالوريا'),
+          const SizedBox(height: 6),
+          Text('اختر الفرع', style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: 14),
+          for (final variant in variants) ...[
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: EliteColors.paper,
+                  builder: (_) => _GradeDetails(grade: variant),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: EliteColors.gold.withValues(alpha: .16),
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        child: Icon(
+                          '${variant['title']}'.contains('الأدبي')
+                              ? Icons.menu_book_rounded
+                              : Icons.science_outlined,
+                          color: EliteColors.wine,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              variant['title'] as String? ??
+                                  variant['name'] as String? ??
+                                  'البكالوريا',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${asJsonList(variant['subjects']).length} مواد',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(
+                        Icons.chevron_left_rounded,
+                        color: EliteColors.muted,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
 class _SubjectRow extends StatelessWidget {
   const _SubjectRow({required this.subject});
 
   final JsonMap subject;
 
   @override
-  Widget build(BuildContext context) => HoverDepth(
-    borderRadius: BorderRadius.circular(16),
-    depth: 3,
-    child: Container(
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: EliteColors.line),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 39,
-            height: 39,
-            decoration: BoxDecoration(
-              color: EliteColors.wine.withValues(alpha: .08),
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: const Icon(
-              Icons.auto_stories_outlined,
-              color: EliteColors.wine,
-              size: 19,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  subject['name'] as String? ?? '',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                Text(
-                  (subject['teachers'] as List? ?? const []).join('، '),
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-            decoration: BoxDecoration(
-              color: EliteColors.gold.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              '${subject['price'] ?? '—'} ${subject['currency'] ?? ''}',
-              textDirection: TextDirection.ltr,
-              style: const TextStyle(
+  Widget build(BuildContext context) {
+    return HoverDepth(
+      borderRadius: BorderRadius.circular(16),
+      depth: 3,
+      child: Container(
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: EliteColors.line),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 39,
+              height: 39,
+              decoration: BoxDecoration(
+                color: EliteColors.wine.withValues(alpha: .08),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(
+                Icons.auto_stories_outlined,
                 color: EliteColors.wine,
-                fontWeight: FontWeight.w600,
-                fontSize: 11,
+                size: 19,
               ),
             ),
-          ),
-        ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    subject['name'] as String? ?? '',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  Text(
+                    (subject['teachers'] as List? ?? const []).join('، '),
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+              decoration: BoxDecoration(
+                color: EliteColors.gold.withValues(alpha: .12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '${subject['price'] ?? '—'} ${subject['currency'] ?? ''}',
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  color: EliteColors.wine,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 11,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _NewsCard extends StatelessWidget {
@@ -888,7 +1182,7 @@ class _NewsCard extends StatelessWidget {
                 color: EliteColors.gold.withValues(alpha: .15),
                 borderRadius: BorderRadius.circular(13),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.campaign_outlined,
                 color: EliteColors.wine,
                 size: 20,
@@ -1149,7 +1443,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
           children: const [education.ShimmerLoadingList(itemCount: 5)],
         );
       }
-      final grades = asJsonList(snapshot.data!['grades']);
+      final grades = collapseBaccalaureateGrades(
+        asJsonList(snapshot.data!['grades']),
+      );
       final filteredGrades = grades.where((grade) {
         final stage = grade['stage'] as String? ?? '';
         if (_stage != null && stage != _stage) return false;
@@ -1293,14 +1589,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 ],
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 20),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.all(Radius.circular(14)),
                   border: Border.fromBorderSide(
-                    BorderSide(color: EliteColors.line),
+                    BorderSide(color: EliteColors.tabLine),
                   ),
                 ),
                 child: Padding(
@@ -1312,7 +1608,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     ),
                     indicatorSize: TabBarIndicatorSize.tab,
                     labelColor: Colors.white,
-                    unselectedLabelColor: EliteColors.muted,
+                    unselectedLabelColor: EliteColors.tabText,
                     dividerColor: Colors.transparent,
                     labelStyle: TextStyle(
                       fontSize: 12,

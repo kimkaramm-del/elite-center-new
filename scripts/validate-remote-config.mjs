@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const file = resolve('remote-config', 'config.json')
+const file = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'remote-config', 'config.json')
 const raw = await readFile(file, 'utf8')
 let config
 

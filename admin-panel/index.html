@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <title>إدارة مركز النخبة</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./runtime-config.js" defer></script>
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">SVSTEC · ELITE CENTRE</p>
+          <h1>لوحة الإدارة</h1>
+        </div>
+        <button id="logout" class="button secondary hidden" type="button">تسجيل الخروج</button>
+      </header>
+
+      <p id="notice" class="notice hidden" role="status" aria-live="polite"></p>
+
+      <section id="login-panel" class="panel login-panel">
+        <h2>دخول الإدارة</h2>
+        <p>أدخل رمز الإدارة. لا يتم حفظ الرمز في هذا المتصفح.</p>
+        <form id="login-form">
+          <label for="access-code">رمز الإدارة</label>
+          <input id="access-code" name="code" type="password" autocomplete="current-password" required maxlength="200">
+          <button class="button primary" type="submit">دخول آمن</button>
+        </form>
+      </section>
+
+      <section id="dashboard" class="hidden">
+        <div id="summary" class="summary-grid"></div>
+        <nav class="tabs" aria-label="أقسام الإدارة">
+          <button class="tab active" data-view="requests" type="button">طلبات التسجيل</button>
+          <button class="tab" data-view="subscriptions" type="button">الاشتراكات</button>
+          <button class="tab" data-view="teachers" type="button">الأساتذة</button>
+          <button class="tab" data-view="announcements" type="button">الإعلانات</button>
+          <button class="tab" data-view="moderation" type="button">المجتمع والبلاغات</button>
+          <button class="tab" data-view="marks" type="button">العلامات</button>
+          <button class="tab" data-view="attendance" type="button">الحضور</button>
+          <button class="tab" data-view="rewards" type="button">المكافآت والرصيد</button>
+          <button class="tab" data-view="catalog" type="button">الكتالوج</button>
+        </nav>
+        <section id="view" class="panel view-panel" aria-live="polite"></section>
+      </section>
+      <footer class="footer">𝐃𝐞𝐯𝐞𝐥𝐨𝐩𝐞𝐝 𝐛𝐲 𝐒𝐯𝐒-𝐓𝐄𝐂</footer>
+    </main>
+  </body>
+</html>

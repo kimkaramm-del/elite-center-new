@@ -1,6 +1,7 @@
 {
   "project_info": {
     "project_number": "4790789721",
+    "firebase_url": "https://elite-center-5-default-rtdb.europe-west1.firebasedatabase.app",
     "project_id": "elite-center-5",
     "storage_bucket": "elite-center-5.firebasestorage.app"
   },
@@ -13,6 +14,14 @@
         }
       },
       "oauth_client": [
+        {
+          "client_id": "4790789721-gutmnh1b17prkkvm9n1v2stf940koprj.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.elitecenter.svs",
+            "certificate_hash": "b784fcd3cb99dc0ba5772055b04c4ea49e740a7e"
+          }
+        },
         {
           "client_id": "4790789721-hebgl206k2dfj1sfuu7v86a6vog2qdgb.apps.googleusercontent.com",
           "client_type": 3

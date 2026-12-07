@@ -1,6 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/services.dart';
 
 import '../data/api_client.dart';
+import '../data/firebase_messaging_service.dart';
+import '../data/notification_permission.dart';
 import '../theme.dart';
 import '../widgets/education_widgets.dart' as education;
 import 'auth_screens.dart';
@@ -368,7 +373,7 @@ class _FeedScreenState extends State<FeedScreen> {
               ),
             ),
             const SizedBox(height: 9),
-            const Text(
+            Text(
               'مساحة آمنة لتبادل الفائدة والمعرفة باحترام.',
               style: TextStyle(color: EliteColors.muted, fontSize: 12),
             ),
@@ -489,7 +494,7 @@ class _PostCard extends StatelessWidget {
                               child: Text(
                                 author['studentName'] as String? ?? 'طالب',
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   color: EliteColors.ink,
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -543,7 +548,7 @@ class _PostCard extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
               const SizedBox(height: 12),
-              const Divider(height: 1, color: EliteColors.line),
+              Divider(height: 1, color: EliteColors.line),
               Row(
                 children: [
                   _PostAction(
@@ -778,7 +783,197 @@ class _RoleBadge extends StatelessWidget {
     child: Icon(
       isTeacher ? Icons.school_rounded : Icons.verified_rounded,
       size: 16,
-      color: const Color(0xFF1976D2),
+      color: EliteColors.wine,
+    ),
+  );
+}
+
+class NotificationSettingsScreen extends StatefulWidget {
+  const NotificationSettingsScreen({required this.isLoggedIn, super.key});
+
+  final bool isLoggedIn;
+
+  @override
+  State<NotificationSettingsScreen> createState() =>
+      _NotificationSettingsScreenState();
+}
+
+class _NotificationSettingsScreenState extends State<NotificationSettingsScreen>
+    with WidgetsBindingObserver {
+  AuthorizationStatus? _status;
+  bool _isLoading = true;
+  bool _isBusy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadStatus();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _loadStatus();
+  }
+
+  Future<void> _loadStatus() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
+    if (!FirebaseMessagingService.isInitialized) {
+      if (mounted) {
+        setState(() {
+          _status = null;
+          _isLoading = false;
+        });
+      }
+      return;
+    }
+    try {
+      final settings = await FirebaseMessaging.instance
+          .getNotificationSettings();
+      if (mounted) {
+        setState(() {
+          _status = settings.authorizationStatus;
+          _isLoading = false;
+        });
+      }
+    } on FirebaseException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = 'تعذر قراءة حالة الإشعارات: ${error.message ?? error.code}';
+          _isLoading = false;
+        });
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = 'تعذر قراءة حالة الإشعارات: ${error.message ?? error.code}';
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _enableNotifications() async {
+    setState(() {
+      _isBusy = true;
+      _error = null;
+    });
+    try {
+      if (!FirebaseMessagingService.isInitialized) {
+        _error = 'خدمة Firebase للإشعارات غير مهيأة على هذا الجهاز.';
+        return;
+      }
+      _status = await FirebaseMessagingService.requestPermission();
+      if (widget.isLoggedIn &&
+          (_status == AuthorizationStatus.authorized ||
+              _status == AuthorizationStatus.provisional)) {
+        final installationId =
+            await FirebaseMessagingService.currentInstallationIdIfAuthorized();
+        if (installationId != null) {
+          await EliteApi.instance.registerNotificationDevice(installationId);
+        }
+      }
+    } on ApiException catch (error) {
+      _error = error.message;
+    } on FirebaseException catch (error) {
+      _error = 'تعذر تفعيل الإشعارات: ${error.message ?? error.code}';
+    } on PlatformException catch (error) {
+      _error = 'تعذر تفعيل الإشعارات: ${error.message ?? error.code}';
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<void> _openSystemSettings() async {
+    try {
+      await NotificationPermission.openAppNotificationSettings();
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(
+          () => _error =
+              'تعذر فتح إعدادات الجهاز: ${error.message ?? error.code}',
+        );
+      }
+    }
+  }
+
+  bool get _enabled =>
+      _status == AuthorizationStatus.authorized ||
+      _status == AuthorizationStatus.provisional;
+
+  String get _statusLabel {
+    if (_isLoading) return 'جارٍ التحقق من حالة الإشعارات...';
+    if (_status == AuthorizationStatus.authorized) return 'مفعّلة';
+    if (_status == AuthorizationStatus.provisional) return 'مفعّلة بهدوء';
+    if (_status == AuthorizationStatus.denied) {
+      return 'موقوفة من إعدادات الجهاز';
+    }
+    if (_status == AuthorizationStatus.notDetermined) {
+      return 'لم يتم اختيار حالة';
+    }
+    return 'خدمة الإشعارات غير مهيأة';
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('الإعدادات')),
+    body: ListView(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+      children: [
+        const PageHeading(
+          kicker: 'تفضيلات التطبيق',
+          title: 'إعدادات الإشعارات',
+          subtitle:
+              'تحكم بتنبيهات العلامات وإعلانات الإدارة وحالة طلب التسجيل.',
+        ),
+        const SizedBox(height: 18),
+        Card(
+          child: SwitchListTile(
+            value: _enabled,
+            onChanged: _isBusy
+                ? null
+                : (enabled) =>
+                      enabled ? _enableNotifications() : _openSystemSettings(),
+            secondary: const Icon(Icons.notifications_active_outlined),
+            title: const Text('الإشعارات'),
+            subtitle: Text(_statusLabel),
+          ),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: _isBusy ? null : _openSystemSettings,
+          icon: const Icon(Icons.settings_outlined),
+          label: const Text('فتح إعدادات إشعارات الجهاز'),
+        ),
+        if (!_enabled && widget.isLoggedIn) ...[
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: _isBusy ? null : _enableNotifications,
+            icon: const Icon(Icons.notifications_active_outlined),
+            label: Text(_isBusy ? 'جارٍ التفعيل...' : 'تفعيل الإشعارات'),
+          ),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 14),
+          education.ErrorBanner(
+            message: _error!,
+            onRetry: _loadStatus,
+            onDismiss: () => setState(() => _error = null),
+          ),
+        ],
+      ],
     ),
   );
 }
@@ -786,6 +981,7 @@ class _RoleBadge extends StatelessWidget {
 class AccountScreen extends StatefulWidget {
   const AccountScreen({
     required this.student,
+    required this.unreadByType,
     required this.onLogin,
     required this.onLogout,
     this.onUnreadChanged,
@@ -793,6 +989,7 @@ class AccountScreen extends StatefulWidget {
   });
 
   final JsonMap? student;
+  final Map<String, int> unreadByType;
   final VoidCallback onLogin;
   final Future<void> Function() onLogout;
   final Future<void> Function()? onUnreadChanged;
@@ -903,6 +1100,13 @@ class _AccountScreenState extends State<AccountScreen> {
             icon: const Icon(Icons.person_add_alt_1_rounded),
             label: const Text('طلب تسجيل جديد'),
           ),
+          const SizedBox(height: 10),
+          _AccountLink(
+            icon: Icons.settings_outlined,
+            title: 'الإعدادات',
+            subtitle: 'إدارة إشعارات التطبيق',
+            onTap: () => _openSettings(context, isLoggedIn: false),
+          ),
         ],
       );
     }
@@ -948,34 +1152,122 @@ class _AccountScreenState extends State<AccountScreen> {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 10),
-              _AccountLink(
-                icon: Icons.assessment_outlined,
-                title: 'علاماتي',
-                subtitle: 'النتائج المعتمدة من إدارة المركز',
-                onTap: () => _openSection(context, StudentSection.marks),
-              ),
-              _AccountLink(
-                icon: Icons.campaign_outlined,
-                title: 'إعلانات الإدارة',
-                subtitle: 'التنبيهات والتحديثات الخاصة بالطلاب',
-                onTap: () =>
-                    _openSection(context, StudentSection.announcements),
-              ),
-              _AccountLink(
-                icon: Icons.receipt_long_outlined,
-                title: 'طلباتي',
-                subtitle: 'حالة طلبات التسجيل والمواد المختارة',
-                onTap: () => _openSection(context, StudentSection.requests),
-              ),
-              _AccountLink(
-                icon: Icons.menu_book_outlined,
-                title: 'المواد المسجلة',
-                subtitle: subjects.isEmpty
-                    ? 'تواصل مع الإدارة لمعرفة مواد اشتراكك'
-                    : subjects.join('، '),
-                onTap: () => _openSection(context, StudentSection.requests),
+              GridView.count(
+                crossAxisCount: 2,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 1.12,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  _AccountLink(
+                    icon: Icons.assessment_outlined,
+                    title: 'علاماتي',
+                    subtitle: 'النتائج المعتمدة',
+                    gridStyle: true,
+                    onTap: () => _openSection(context, StudentSection.marks),
+                    unreadCount: widget.unreadByType['marks'] ?? 0,
+                  ),
+                  _AccountLink(
+                    icon: Icons.campaign_outlined,
+                    title: 'الإعلانات',
+                    subtitle: 'تحديثات المركز',
+                    gridStyle: true,
+                    onTap: () =>
+                        _openSection(context, StudentSection.announcements),
+                    unreadCount: widget.unreadByType['announcement'] ?? 0,
+                  ),
+                  _AccountLink(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'طلباتي',
+                    subtitle: 'حالة التسجيل',
+                    gridStyle: true,
+                    onTap: () => _openSection(context, StudentSection.requests),
+                    unreadCount: widget.unreadByType['request'] ?? 0,
+                  ),
+                  _AccountLink(
+                    icon: Icons.stars_rounded,
+                    title: 'النقاط والرابح',
+                    subtitle: 'رصيد المكافآت',
+                    gridStyle: true,
+                    onTap: () => _openSection(context, StudentSection.rewards),
+                    unreadCount: widget.unreadByType['reward'] ?? 0,
+                  ),
+                  _AccountLink(
+                    icon: Icons.menu_book_outlined,
+                    title: 'المواد المسجلة',
+                    subtitle: subjects.isEmpty
+                        ? 'لا توجد مواد'
+                        : subjects.join('، '),
+                    gridStyle: true,
+                    onTap: () => _openSection(context, StudentSection.requests),
+                  ),
+                  _AccountLink(
+                    icon: Icons.calendar_month_outlined,
+                    title: 'جدول حصصي',
+                    subtitle: 'مواعيد الصف والمواد',
+                    gridStyle: true,
+                    onTap: () => _openSection(context, StudentSection.schedule),
+                    unreadCount: widget.unreadByType['schedule'] ?? 0,
+                  ),
+                  _AccountLink(
+                    icon: Icons.local_fire_department_outlined,
+                    title: 'الستريك',
+                    subtitle: 'الحضور والدرجات',
+                    gridStyle: true,
+                    onTap: () => _openSection(context, StudentSection.streak),
+                    unreadCount: widget.unreadByType['streak'] ?? 0,
+                  ),
+                  _AccountLink(
+                    icon: Icons.tips_and_updates_outlined,
+                    title: 'النصائح',
+                    subtitle: 'إرشادات المعهد',
+                    gridStyle: true,
+                    onTap: () => _openSection(context, StudentSection.tips),
+                    unreadCount: widget.unreadByType['tips'] ?? 0,
+                  ),
+                ],
               ),
             ],
+            if (isTeacher) ...[
+              const SizedBox(height: 21),
+              Text(
+                'إدارة المحتوى التعليمي',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 10),
+              GridView.count(
+                crossAxisCount: 2,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 1.12,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  _AccountLink(
+                    icon: Icons.calendar_month_outlined,
+                    title: 'جدول الحصص',
+                    subtitle: 'إضافة وتعديل وحذف الحصص',
+                    gridStyle: true,
+                    onTap: () =>
+                        _openSection(context, StudentSection.schedule),
+                  ),
+                  _AccountLink(
+                    icon: Icons.tips_and_updates_outlined,
+                    title: 'النصائح الإرشادية',
+                    subtitle: 'إضافة وتعديل وحذف النصائح',
+                    gridStyle: true,
+                    onTap: () => _openSection(context, StudentSection.tips),
+                  ),
+                ],
+              ),
+            ],
+            _AccountLink(
+              icon: Icons.settings_outlined,
+              title: 'الإعدادات',
+              subtitle: 'إدارة إشعارات التطبيق',
+              onTap: () => _openSettings(context, isLoggedIn: true),
+            ),
             const SizedBox(height: 14),
             if (_logoutError != null)
               education.ErrorBanner(
@@ -1016,12 +1308,49 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   void _openSection(BuildContext context, StudentSection section) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final textDirection = Directionality.of(context);
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => StudentContentScreen(
+      PageRouteBuilder<void>(
+        transitionDuration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        reverseTransitionDuration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+        pageBuilder: (_, _, _) => StudentContentScreen(
           section: section,
+          isTeacher:
+              widget.student?['role'] == 'teacher' ||
+              widget.student?['isTeacher'] == true,
           onUnreadChanged: widget.onUnreadChanged,
         ),
+        transitionsBuilder: (_, animation, _, child) {
+          if (reduceMotion) return child;
+          final begin = textDirection == TextDirection.rtl
+              ? const Offset(-0.08, 0)
+              : const Offset(0.08, 0);
+          return FadeTransition(
+            opacity: CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+            ),
+            child: SlideTransition(
+              position: Tween<Offset>(begin: begin, end: Offset.zero).animate(
+                CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+              ),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openSettings(BuildContext context, {required bool isLoggedIn}) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NotificationSettingsScreen(isLoggedIn: isLoggedIn),
       ),
     );
   }
@@ -1069,12 +1398,49 @@ class _StudentIdCard extends StatelessWidget {
                         ? Icons.school_rounded
                         : Icons.check_circle_outline,
                     label: isTeacher ? 'أستاذ معتمد' : 'اشتراك نشط',
-                    color: isTeacher
-                        ? const Color(0xFF90CAF9)
-                        : EliteColors.goldPale,
+                    color: isTeacher ? EliteColors.wine : EliteColors.green,
                   ),
                 ],
               ),
+              if (!isTeacher) ...[
+                Builder(
+                  builder: (context) {
+                    final subjectScores = asJsonList(
+                      profile['performanceBySubject'],
+                    );
+                    if (subjectScores.isEmpty) return const SizedBox.shrink();
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 12),
+                        const Text(
+                          'تفوقك حسب المادة',
+                          style: TextStyle(
+                            color: EliteColors.goldPale,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: subjectScores.map((item) {
+                            final percentile = item['performancePercentile'];
+                            return DataPill(
+                              icon: Icons.subject_outlined,
+                              label: percentile is num
+                                  ? '${item['subject'] ?? 'مادة'}: أفَضَل من ${percentile.round()}٪'
+                                  : item['subject'] as String? ?? 'مادة',
+                              color: EliteColors.goldPale,
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 20),
               Row(
                 children: [
@@ -1093,6 +1459,16 @@ class _StudentIdCard extends StatelessWidget {
                   if (isTeacher) ...[
                     const SizedBox(width: 6),
                     const _RoleBadge(isTeacher: true),
+                  ],
+                  if (!isTeacher &&
+                      profile['performancePercentile'] is num) ...[
+                    const SizedBox(width: 6),
+                    DataPill(
+                      icon: Icons.emoji_events_outlined,
+                      label:
+                          'أفَضَل من ${(profile['performancePercentile'] as num).round()}٪ من المعهد',
+                      color: EliteColors.goldPale,
+                    ),
                   ],
                 ],
               ),
@@ -1143,55 +1519,132 @@ class _AccountLink extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.unreadCount = 0,
+    this.gridStyle = false,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final int unreadCount;
+  final bool gridStyle;
 
   @override
-  Widget build(BuildContext context) => HoverDepth(
-    borderRadius: BorderRadius.circular(18),
-    depth: 4,
-    child: Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        onTap: onTap,
-        leading: Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: EliteColors.gold.withValues(alpha: .14),
-            borderRadius: BorderRadius.circular(14),
+  Widget build(BuildContext context) {
+    if (gridStyle) {
+      return HoverDepth(
+        borderRadius: BorderRadius.circular(18),
+        depth: 4,
+        child: Card(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 58,
+                    height: 58,
+                    decoration: BoxDecoration(
+                      color: EliteColors.gold.withValues(alpha: .16),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Badge(
+                      isLabelVisible: unreadCount > 0,
+                      smallSize: 8,
+                      backgroundColor: EliteColors.red,
+                      child: Icon(icon, size: 30, color: EliteColors.wine),
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 10),
+                  ),
+                ],
+              ),
+            ),
           ),
-          child: Icon(icon, size: 20, color: EliteColors.wine),
         ),
-        title: Text(
-          title,
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-        ),
-        subtitle: Text(subtitle, style: const TextStyle(fontSize: 11)),
-        trailing: const Icon(
-          Icons.chevron_left_rounded,
-          size: 20,
-          color: EliteColors.muted,
+      );
+    }
+    return HoverDepth(
+      borderRadius: BorderRadius.circular(18),
+      depth: 4,
+      child: Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          onTap: onTap,
+          leading: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: EliteColors.gold.withValues(alpha: .14),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Badge(
+              isLabelVisible: unreadCount > 0,
+              smallSize: 8,
+              backgroundColor: EliteColors.red,
+              child: Icon(icon, size: 24, color: EliteColors.wine),
+            ),
+          ),
+          title: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+          ),
+          subtitle: Text(subtitle, style: const TextStyle(fontSize: 11)),
+          trailing: const Icon(
+            Icons.chevron_left_rounded,
+            size: 20,
+            color: EliteColors.muted,
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-enum StudentSection { marks, announcements, requests }
+enum StudentSection {
+  marks,
+  announcements,
+  requests,
+  rewards,
+  schedule,
+  streak,
+  tips,
+}
 
 class StudentContentScreen extends StatefulWidget {
   const StudentContentScreen({
     required this.section,
+    this.isTeacher = false,
     this.onUnreadChanged,
     super.key,
   });
 
   final StudentSection section;
+  final bool isTeacher;
   final Future<void> Function()? onUnreadChanged;
 
   @override
@@ -1200,37 +1653,390 @@ class StudentContentScreen extends StatefulWidget {
 
 class _StudentContentScreenState extends State<StudentContentScreen> {
   late Future<List<JsonMap>> _items;
+  late String _selectedRewardsMonth;
+  bool _isSavingTeacherContent = false;
 
   String get _title => switch (widget.section) {
     StudentSection.marks => 'علاماتي',
     StudentSection.announcements => 'إعلانات الإدارة',
     StudentSection.requests => 'طلباتي',
+    StudentSection.rewards => 'نقاطي وحساب الرابح',
+    StudentSection.schedule => 'جدول حصصي',
+    StudentSection.streak => 'الستريك والمكافأة',
+    StudentSection.tips => 'النصائح الإرشادية',
   };
 
   @override
   void initState() {
     super.initState();
-    _items = _load();
+    _selectedRewardsMonth = _monthKey(DateTime.now());
+    _items = _loadAndMarkSectionRead();
+  }
+
+  String get _notificationType => switch (widget.section) {
+    StudentSection.marks => 'marks',
+    StudentSection.announcements => 'announcement',
+    StudentSection.requests => 'request',
+    StudentSection.rewards => 'reward',
+    StudentSection.schedule => 'schedule',
+    StudentSection.streak => 'streak',
+    StudentSection.tips => 'tips',
+  };
+
+  Future<List<JsonMap>> _loadAndMarkSectionRead() async {
+    final items = await _load();
+    if (isTeacher) return items;
+    try {
+      await EliteApi.instance.markNotificationSectionRead(_notificationType);
+      await widget.onUnreadChanged?.call();
+      if (widget.section == StudentSection.announcements) {
+        return items
+            .map((item) => <String, dynamic>{...item, 'isRead': true})
+            .toList();
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+    return items;
   }
 
   Future<List<JsonMap>> _load() async {
+    if (widget.section == StudentSection.rewards) {
+      return [await EliteApi.instance.rewards(month: _selectedRewardsMonth)];
+    }
+    if ([
+      StudentSection.schedule,
+      StudentSection.streak,
+      StudentSection.tips,
+    ].contains(widget.section)) {
+      final profile = await EliteApi.instance.profile();
+      if (widget.section == StudentSection.schedule) {
+        return asJsonList(
+          profile['schedule'],
+        ).map((item) => <String, dynamic>{...item}).toList();
+      }
+      if (widget.section == StudentSection.tips) {
+        final tips = (profile['studyTips'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        if (tips.isEmpty) {
+          final textTips = (profile['studyTips'] as List? ?? const [])
+              .whereType<String>()
+              .toList();
+          return textTips
+              .map((text) => <String, dynamic>{'text': text})
+              .toList();
+        }
+        return tips;
+      }
+      return [
+        <String, dynamic>{
+          'attendanceStreak': profile['attendanceStreak'] ?? 0,
+          'studyStreak': profile['studyStreak'] ?? 0,
+          'studyStreakThreshold': profile['studyStreakThreshold'] ?? 95,
+          'streakSettings': asJsonMap(profile['streakSettings']),
+        },
+      ];
+    }
     final result = switch (widget.section) {
       StudentSection.marks => await EliteApi.instance.marks(),
       StudentSection.announcements => await EliteApi.instance.announcements(),
       StudentSection.requests => await EliteApi.instance.myRequests(),
+      StudentSection.rewards => <String, dynamic>{},
+      StudentSection.schedule => <String, dynamic>{},
+      StudentSection.streak => <String, dynamic>{},
+      StudentSection.tips => <String, dynamic>{},
     };
     return asJsonList(result['items']);
   }
 
   Future<void> _reload() async {
-    final next = _load();
+    final next = _loadAndMarkSectionRead();
     setState(() => _items = next);
     await next;
   }
 
+  Future<void> _addOrEditTeacherEntry({int? index}) async {
+    if (!isTeacher ||
+        ![StudentSection.schedule, StudentSection.tips].contains(
+          widget.section,
+        )) {
+      return;
+    }
+    final current = index == null ? null : await _items.then((items) => items[index]);
+    final edited = widget.section == StudentSection.schedule
+        ? await _editTeacherSchedule(current)
+        : await _editTeacherTip(current);
+    if (edited == null || !mounted) return;
+
+    final items = await _items;
+    final updated = [...items];
+    if (index == null) {
+      updated.add(edited);
+    } else {
+      updated[index] = edited;
+    }
+    await _saveTeacherEntries(updated);
+  }
+
+  Future<JsonMap?> _editTeacherTip(JsonMap? current) async {
+    final titleController = TextEditingController(
+      text: current?['title'] as String? ?? '',
+    );
+    final textController = TextEditingController(
+      text:
+          current?['text'] as String? ??
+          current?['message'] as String? ??
+          '',
+    );
+    try {
+      return await showDialog<JsonMap>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(current == null ? 'إضافة نصيحة' : 'تعديل النصيحة'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleController,
+                  maxLength: 100,
+                  decoration: const InputDecoration(labelText: 'العنوان'),
+                ),
+                TextField(
+                  controller: textController,
+                  maxLength: 1000,
+                  maxLines: 4,
+                  decoration: const InputDecoration(labelText: 'النصيحة'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (textController.text.trim().isEmpty) return;
+                Navigator.of(dialogContext).pop({
+                  if (titleController.text.trim().isNotEmpty)
+                    'title': titleController.text.trim(),
+                  'text': textController.text.trim(),
+                });
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      titleController.dispose();
+      textController.dispose();
+    }
+  }
+
+  Future<JsonMap?> _editTeacherSchedule(JsonMap? current) async {
+    final catalog = await EliteApi.instance.catalog();
+    if (!mounted) return null;
+    final grades = asJsonList(catalog['grades'])
+        .where(
+          (grade) =>
+              grade['id'] is int && grade['title'] is String,
+        )
+        .toList();
+    if (grades.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('لا توجد صفوف لإضافة حصة إليها.')),
+      );
+      return null;
+    }
+    final subjectController = TextEditingController(
+      text: current?['subject'] as String? ?? '',
+    );
+    final dayController = TextEditingController(
+      text: current?['day'] as String? ?? '',
+    );
+    final timeController = TextEditingController(
+      text: current?['time'] as String? ?? '',
+    );
+    final teacherController = TextEditingController(
+      text: current?['teacher'] as String? ?? '',
+    );
+    var selectedGradeId =
+        current?['gradeId'] as int? ?? grades.first['id'] as int;
+    try {
+      return await showDialog<JsonMap>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: Text(current == null ? 'إضافة حصة' : 'تعديل الحصة'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<int>(
+                    initialValue: selectedGradeId,
+                    decoration: const InputDecoration(labelText: 'الصف'),
+                    items: grades
+                        .map(
+                          (grade) => DropdownMenuItem<int>(
+                            value: grade['id'] as int,
+                            child: Text(grade['title'] as String),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) {
+                      if (value != null) {
+                        setDialogState(() => selectedGradeId = value);
+                      }
+                    },
+                  ),
+                  TextField(
+                    controller: subjectController,
+                    maxLength: 100,
+                    decoration: const InputDecoration(labelText: 'المادة'),
+                  ),
+                  TextField(
+                    controller: dayController,
+                    maxLength: 40,
+                    decoration: const InputDecoration(labelText: 'اليوم'),
+                  ),
+                  TextField(
+                    controller: timeController,
+                    maxLength: 40,
+                    decoration: const InputDecoration(labelText: 'الوقت'),
+                  ),
+                  TextField(
+                    controller: teacherController,
+                    maxLength: 100,
+                    decoration: const InputDecoration(labelText: 'الأستاذ'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (subjectController.text.trim().isEmpty ||
+                      dayController.text.trim().isEmpty ||
+                      timeController.text.trim().isEmpty) {
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop({
+                    'gradeId': selectedGradeId,
+                    'subject': subjectController.text.trim(),
+                    'day': dayController.text.trim(),
+                    'time': timeController.text.trim(),
+                    'teacher': teacherController.text.trim(),
+                  });
+                },
+                child: const Text('حفظ'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      subjectController.dispose();
+      dayController.dispose();
+      timeController.dispose();
+      teacherController.dispose();
+    }
+  }
+
+  Future<void> _deleteTeacherEntry(int index) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف العنصر؟'),
+        content: const Text('لن يظهر هذا العنصر للطلاب بعد الحذف.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final items = await _items;
+    final updated = [...items]..removeAt(index);
+    await _saveTeacherEntries(updated);
+  }
+
+  Future<void> _saveTeacherEntries(List<JsonMap> items) async {
+    setState(() => _isSavingTeacherContent = true);
+    try {
+      if (widget.section == StudentSection.schedule) {
+        await EliteApi.instance.updateTeacherLearningContent(
+          schedule: items
+              .map(
+                (item) => <String, dynamic>{
+                  'gradeId': item['gradeId'],
+                  'subject': item['subject'],
+                  'day': item['day'],
+                  'time': item['time'],
+                  'teacher': item['teacher'] ?? '',
+                },
+              )
+              .toList(),
+        );
+      } else {
+        await EliteApi.instance.updateTeacherLearningContent(
+          studyTips: items,
+        );
+      }
+      if (!mounted) return;
+      await _reload();
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('تم حفظ التغييرات.')));
+    } on ApiException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingTeacherContent = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(_title)),
+    appBar: AppBar(
+      title: Text(_title),
+      actions: isTeacher &&
+              [StudentSection.schedule, StudentSection.tips].contains(
+                widget.section,
+              )
+          ? [
+              IconButton(
+                tooltip: 'إضافة عنصر',
+                onPressed: _isSavingTeacherContent
+                    ? null
+                    : _addOrEditTeacherEntry,
+                icon: const Icon(Icons.add_rounded),
+              ),
+            ]
+          : null,
+    ),
     body: Column(
       children: [
         Padding(
@@ -1278,6 +2084,27 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
             ),
           ),
         ),
+        if (widget.section == StudentSection.rewards)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: DropdownButtonFormField<String>(
+              initialValue: _selectedRewardsMonth,
+              decoration: const InputDecoration(labelText: 'الشهر'),
+              items: List.generate(6, (index) {
+                final date = DateTime.now();
+                final month = DateTime(date.year, date.month - index, 1);
+                final key = _monthKey(month);
+                return DropdownMenuItem(value: key, child: Text(key));
+              }),
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() {
+                  _selectedRewardsMonth = value;
+                  _items = _loadAndMarkSectionRead();
+                });
+              },
+            ),
+          ),
         Expanded(
           child: FutureBuilder<List<JsonMap>>(
             future: _items,
@@ -1321,7 +2148,7 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
                 itemCount: items.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 9),
                 itemBuilder: (context, index) =>
-                    _contentCard(context, items[index]),
+                    _contentCard(context, items[index], index),
               );
             },
           ),
@@ -1334,10 +2161,476 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
     StudentSection.marks => Icons.auto_graph_rounded,
     StudentSection.announcements => Icons.campaign_outlined,
     StudentSection.requests => Icons.receipt_long_outlined,
+    StudentSection.rewards => Icons.stars_rounded,
+    StudentSection.schedule => Icons.calendar_month_outlined,
+    StudentSection.streak => Icons.local_fire_department_outlined,
+    StudentSection.tips => Icons.tips_and_updates_outlined,
   };
 
-  Widget _contentCard(BuildContext context, JsonMap item) {
+  Future<String?> _askForText(
+    BuildContext context, {
+    required String title,
+    required String label,
+  }) async {
+    final controller = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLength: 1000,
+            maxLines: 5,
+            decoration: InputDecoration(labelText: label),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(controller.text.trim()),
+              child: const Text('إرسال'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  Widget _rewardCard(BuildContext context, JsonMap item) {
+    final points = asJsonMap(item['points']);
+    final winner = asJsonMap(item['winnerAccount']);
+    final metrics = asJsonMap(item['metrics']);
+    final counts = asJsonMap(metrics['counts']);
+    final streak = asJsonMap(item['streak']);
+    final statement = asJsonMap(winner['statement']);
+    final assignments = asJsonList(item['assignments']);
+    final submissions = asJsonList(item['submissions']);
+    final events = asJsonList(item['events']);
+    final status = switch (winner['status']) {
+      'review' => 'قيد مراجعة الإدارة — الاعتراض مفتوح 3 أيام',
+      'approved' => 'معتمد بانتظار الصرف',
+      'paid' => 'تم الصرف وتسجيل الاستلام',
+      'credited' => 'رُحّل خصماً إلى الفاتورة',
+      'expired' => 'انتهت مهلة استلامه',
+      _ => 'الشهر جارٍ — لم يصدر الكشف',
+    };
+    final hasOpenStatement = winner['status'] == 'review';
+    final reviewUntil = DateTime.tryParse(
+      statement['reviewUntil'] as String? ?? '',
+    );
+    final canObject =
+        hasOpenStatement &&
+        reviewUntil != null &&
+        DateTime.now().isBefore(reviewUntil);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(17),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TweenAnimationBuilder<double>(
+                  key: ValueKey('points-${points['balance']}'),
+                  tween: Tween<double>(
+                    begin: MediaQuery.disableAnimationsOf(context) ? 1 : 1.08,
+                    end: 1,
+                  ),
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 260),
+                  builder: (context, scale, child) => Transform.scale(
+                    scale: scale,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: child,
+                  ),
+                  child: Text(
+                    'رصيد النقاط: ${points['balance'] ?? 0}',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'المكتسب هذا الشهر: ${points['earnedThisMonth'] ?? 0} نقطة',
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'سلسلة الحضور والواجبات: ${streak['current'] ?? 0} حدث • إنجازات الأربع: ${streak['achieved'] ?? 0}',
+                ),
+                const Divider(height: 22),
+                Text(
+                  'حساب الرابح — ${winner['earned'] ?? 0} / ${winner['cap'] ?? 1500} ل.س',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 5),
+                Text(status),
+                if (item['cashConfigured'] != true) ...[
+                  const SizedBox(height: 6),
+                  const Text(
+                    'سيُعلن المبلغ بعد اعتماد الإدارة لتوزيع المكافآت.',
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Text(
+                  'الحضور: ${((metrics['attendanceRate'] as num? ?? 0) * 100).round()}٪ • الواجبات: ${((metrics['homeworkRate'] as num? ?? 0) * 100).round()}٪ • النتائج: ${((metrics['resultRate'] as num? ?? 0) * 100).round()}٪',
+                ),
+                Text(
+                  'الأحداث المؤكدة: حضور ${counts['attendance'] ?? 0}، واجبات ${counts['homework'] ?? 0}، نتائج ${counts['results'] ?? 0}، إحالات ${counts['referral'] ?? 0}',
+                ),
+                const SizedBox(height: 10),
+                for (final progress in [
+                  (
+                    'الحضور',
+                    (metrics['attendanceRate'] as num? ?? 0).toDouble(),
+                  ),
+                  (
+                    'الواجبات',
+                    (metrics['homeworkRate'] as num? ?? 0).toDouble(),
+                  ),
+                  ('النتائج', (metrics['resultRate'] as num? ?? 0).toDouble()),
+                ]) ...[
+                  Text(
+                    progress.$1,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  TweenAnimationBuilder<double>(
+                    tween: Tween<double>(
+                      begin: 0,
+                      end: progress.$2.clamp(0.0, 1.0).toDouble(),
+                    ),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 520),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, value, _) => ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(
+                        value: value,
+                        minHeight: 7,
+                        backgroundColor: EliteColors.line,
+                        color: progress.$2 >= .75
+                            ? EliteColors.green
+                            : progress.$2 >= .5
+                            ? EliteColors.gold
+                            : EliteColors.red,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                ],
+                if (canObject)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        final reason = await _askForText(
+                          context,
+                          title: 'اعتراض على كشف ${item['month']}',
+                          label: 'سبب الاعتراض',
+                        );
+                        if (reason == null || reason.trim().length < 5) return;
+                        try {
+                          await EliteApi.instance.objectToRewardStatement(
+                            month: item['month'] as String,
+                            reason: reason,
+                          );
+                          await _reload();
+                        } on ApiException catch (error) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(error.message)),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.report_gmailerrorred_outlined),
+                      label: const Text('تقديم اعتراض خلال المهلة'),
+                    ),
+                  ),
+                if (statement['objection'] != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'حالة الاعتراض: ${asJsonMap(statement['objection'])['status'] == 'open' ? 'قيد المراجعة' : 'تم الرد'}',
+                  ),
+                  Text(
+                    asJsonMap(statement['objection'])['response'] as String? ??
+                        '',
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if ((item['referralCode'] as String? ?? '').isNotEmpty)
+          Card(
+            child: ListTile(
+              leading: const Icon(
+                Icons.card_giftcard_outlined,
+                color: EliteColors.wine,
+              ),
+              title: const Text('رمز الإحالة الخاص بك'),
+              subtitle: Text(item['referralCode'] as String),
+              trailing: IconButton(
+                tooltip: 'نسخ رمز الإحالة',
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: item['referralCode'] as String),
+                  );
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('تم نسخ رمز الإحالة')),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded),
+              ),
+            ),
+          ),
+        if (events.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            'تفاصيل الأحداث المحتسبة',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 5),
+          ...events.reversed.take(60).toList().asMap().entries.map((entry) {
+            final event = entry.value;
+            final index = entry.key;
+            final label = switch (event['type']) {
+              'attendance' => 'حضور مؤكد',
+              'homework' => 'واجب معتمد في موعده',
+              'results' => 'نتيجة اختبار مرصودة',
+              'referral' => 'إحالة ناجحة',
+              _ => 'حدث مؤكد',
+            };
+            return education.StaggeredReveal(
+              index: index,
+              duration: const Duration(milliseconds: 280),
+              child: Card(
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.verified_outlined,
+                    color: EliteColors.green,
+                  ),
+                  title: Text(label),
+                  subtitle: Text(_formatDate(event['occurredAt'])),
+                  trailing: Text('+${event['points'] ?? 0} نقطة'),
+                ),
+              ),
+            );
+          }),
+          if (events.length > 60) Text('يعرض آخر 60 حدثاً من هذا الشهر.'),
+        ],
+        if (assignments.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            'الواجبات المنشورة',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 6),
+          ...assignments.asMap().entries.map((entry) {
+            final assignment = entry.value;
+            final index = entry.key;
+            final assignmentId = assignment['id'] as String? ?? '';
+            final submission = submissions.cast<JsonMap?>().firstWhere(
+              (entry) => entry?['assignmentId'] == assignmentId,
+              orElse: () => null,
+            );
+            final submissionStatus = submission?['status'] as String?;
+            return education.StaggeredReveal(
+              index: index,
+              duration: const Duration(milliseconds: 300),
+              child: Card(
+                child: ListTile(
+                  title: Text(assignment['title'] as String? ?? 'واجب'),
+                  subtitle: Text(
+                    '${assignment['subject'] ?? ''} • آخر موعد ${_formatDate(assignment['dueAt'])}${submissionStatus == null ? '' : ' • ${switch (submissionStatus) {
+                            'approved' => 'معتمد',
+                            'rejected' => 'يحتاج إلى مراجعة',
+                            _ => 'قيد اعتماد المعلم',
+                          }}'}',
+                  ),
+                  trailing: submissionStatus == 'approved'
+                      ? const Icon(Icons.check_circle, color: EliteColors.green)
+                      : IconButton(
+                          tooltip: 'تسليم الواجب',
+                          onPressed: () async {
+                            final text = await _askForText(
+                              context,
+                              title: 'تسليم ${assignment['title']}',
+                              label: 'اكتب إجابتك أو وصف التسليم',
+                            );
+                            if (text == null || text.trim().isEmpty) return;
+                            try {
+                              await EliteApi.instance.submitHomework(
+                                assignmentId: assignmentId,
+                                text: text,
+                              );
+                              await _reload();
+                            } on ApiException catch (error) {
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(error.message)),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.upload_file_outlined),
+                        ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ],
+    );
+  }
+
+  Widget _teacherEntryActions(int index) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        tooltip: 'تعديل',
+        visualDensity: VisualDensity.compact,
+        onPressed: _isSavingTeacherContent
+            ? null
+            : () => _addOrEditTeacherEntry(index: index),
+        icon: const Icon(Icons.edit_outlined),
+      ),
+      IconButton(
+        tooltip: 'حذف',
+        visualDensity: VisualDensity.compact,
+        onPressed: _isSavingTeacherContent
+            ? null
+            : () => _deleteTeacherEntry(index),
+        icon: const Icon(Icons.delete_outline_rounded),
+      ),
+    ],
+  );
+
+  Widget _contentCard(BuildContext context, JsonMap item, int index) {
     switch (widget.section) {
+      case StudentSection.schedule:
+        return Card(
+          child: ListTile(
+            leading: const Icon(
+              Icons.schedule_rounded,
+              color: EliteColors.wine,
+            ),
+            title: Text(item['subject'] as String? ?? 'الحصة'),
+            subtitle: Text(
+              [
+                item['day'] as String? ?? '',
+                item['time'] as String? ?? '',
+                item['teacher'] as String? ?? '',
+              ].where((value) => value.trim().isNotEmpty).join(' • '),
+            ),
+            trailing: isTeacher ? _teacherEntryActions(index) : null,
+          ),
+        );
+      case StudentSection.tips:
+        return Card(
+          child: ListTile(
+            leading: const Icon(
+              Icons.lightbulb_outline_rounded,
+              color: EliteColors.gold,
+            ),
+            title: Text(
+              item['title'] as String? ?? 'نصيحة إرشادية',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            subtitle: Text(
+              item['text'] as String? ??
+                  item['message'] as String? ??
+                  'تابع نصائح المعهد لتحسين أدائك.',
+            ),
+            trailing: isTeacher ? _teacherEntryActions(index) : null,
+          ),
+        );
+      case StudentSection.streak:
+        final attendanceStreak = item['attendanceStreak'] as num? ?? 0;
+        final studyStreak = item['studyStreak'] as num? ?? 0;
+        final threshold = item['studyStreakThreshold'] as num? ?? 95;
+        final streakSettings = asJsonMap(item['streakSettings']);
+        final attendanceTarget =
+            (streakSettings['attendanceTargetDays'] as num? ?? 7).round();
+        final studyTarget = (streakSettings['studyTargetCount'] as num? ?? 3)
+            .round();
+        final reward = (streakSettings['rewardSYP'] as num? ?? 0).round();
+        final attendanceReached = attendanceStreak.round() >= attendanceTarget;
+        final studyReached = studyStreak.round() >= studyTarget;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.local_fire_department_rounded,
+                      color: EliteColors.wine,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'سلسلة التقدم',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    DataPill(
+                      icon: attendanceReached
+                          ? Icons.verified_rounded
+                          : Icons.hourglass_bottom_rounded,
+                      label: attendanceReached
+                          ? 'اكتملت السلسلة'
+                          : 'قيد التقدم',
+                      color: attendanceReached
+                          ? EliteColors.green
+                          : EliteColors.gold,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text('الحضور المتواصل: ${attendanceStreak.round()} يوم'),
+                Text('المذاكرات فوق $threshold٪: ${studyStreak.round()}'),
+                const SizedBox(height: 12),
+                Text('الهدف الإداري للحضور: $attendanceTarget يوم'),
+                Text('الهدف الإداري للعلامات: $studyTarget مذاكرة'),
+                if (reward > 0) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'مكافأة نهاية السلسلة: $reward ل.س',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: EliteColors.wine,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ] else
+                  const Text(
+                    'المكافأة المالية تُحدّث من إدارة المركز.',
+                    style: TextStyle(color: EliteColors.muted),
+                  ),
+                if (attendanceReached && studyReached) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'سلسلتك مكتملة — مبروك تقدمك.',
+                    style: TextStyle(
+                      color: EliteColors.green,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
       case StudentSection.marks:
         final score = item['score'] ?? '—';
         final maxScore = item['maxScore'] ?? '—';
@@ -1393,17 +2686,24 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
                 ),
                 if (percentage != null) ...[
                   const SizedBox(height: 12),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: LinearProgressIndicator(
-                      value: percentage,
-                      minHeight: 7,
-                      backgroundColor: EliteColors.line,
-                      color: percentage >= .75
-                          ? EliteColors.green
-                          : percentage >= .5
-                          ? EliteColors.gold
-                          : EliteColors.red,
+                  TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0, end: percentage),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 520),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, value, _) => ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(
+                        value: value,
+                        minHeight: 7,
+                        backgroundColor: EliteColors.line,
+                        color: percentage >= .75
+                            ? EliteColors.green
+                            : percentage >= .5
+                            ? EliteColors.gold
+                            : EliteColors.red,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -1417,6 +2717,8 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
             ),
           ),
         );
+      case StudentSection.rewards:
+        return _rewardCard(context, item);
       case StudentSection.announcements:
         return Card(
           child: Padding(
@@ -1461,7 +2763,9 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
                             item['notificationId'] as String,
                           );
                           if (mounted) {
-                            setState(() => _items = _load());
+                            setState(
+                              () => _items = _loadAndMarkSectionRead(),
+                            );
                           }
                           await widget.onUnreadChanged?.call();
                         } on ApiException catch (error) {
@@ -1604,3 +2908,6 @@ String _formatDate(Object? value) {
   if (date == null) return '';
   return '${date.year}/${date.month.toString().padLeft(2, '0')}/${date.day.toString().padLeft(2, '0')}';
 }
+
+String _monthKey(DateTime date) =>
+    '${date.year}-${date.month.toString().padLeft(2, '0')}';

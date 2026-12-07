@@ -22,6 +22,17 @@ class _ShimmerLoadingListState extends State<ShimmerLoadingList>
   )..repeat();
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      if (_controller.isAnimating) _controller.stop();
+      if (_controller.value != 0) _controller.value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();
@@ -122,6 +133,84 @@ class _ShimmerBlock extends StatelessWidget {
     width: width,
     height: height,
     decoration: BoxDecoration(gradient: gradient, borderRadius: borderRadius),
+  );
+}
+
+class StaggeredReveal extends StatefulWidget {
+  const StaggeredReveal({
+    required this.child,
+    this.index = 0,
+    this.duration = const Duration(milliseconds: 320),
+    super.key,
+  });
+
+  final Widget child;
+  final int index;
+  final Duration duration;
+
+  @override
+  State<StaggeredReveal> createState() => _StaggeredRevealState();
+}
+
+class _StaggeredRevealState extends State<StaggeredReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+  );
+  late final Animation<double> _animation = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      _controller.value = 1;
+      return;
+    }
+    await Future<void>.delayed(
+      Duration(milliseconds: widget.index.clamp(0, 4) * 25),
+    );
+    if (mounted) await _controller.forward();
+  }
+
+  @override
+  void didUpdateWidget(covariant StaggeredReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.child != widget.child) {
+      _controller.value = 0;
+      _start();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _animation,
+    builder: (context, child) {
+      final reduceMotion = MediaQuery.disableAnimationsOf(context);
+      final value = reduceMotion ? 1.0 : _animation.value;
+      return Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, (1 - value) * (reduceMotion ? 0 : 8)),
+          child: child,
+        ),
+      );
+    },
+    child: widget.child,
   );
 }
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { scryptSync } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -12,6 +13,7 @@ import { after, before, test } from 'node:test'
 const projectDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const gradeTitle = 'الصف التجريبي'
 const requestId = '11111111-1111-4111-8111-111111111111'
+const adminSiteOrigin = 'https://elite-center-admin.onrender.com'
 let dataDirectory
 let baseUrl
 let serverProcess
@@ -42,6 +44,19 @@ function readStoredData(key) {
   }
 }
 
+function writeStoredData(key, value) {
+  const database = new Database(join(dataDirectory, 'elite-center.sqlite'))
+  try {
+    database.prepare(`
+      INSERT INTO app_data (key, value, updated_at)
+      VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+    `).run(key, JSON.stringify(value))
+  } finally {
+    database.close()
+  }
+}
+
 function startApiServer() {
   serverProcess = spawn(process.execPath, [resolve(projectDirectory, 'server', 'api.js')], {
     cwd: projectDirectory,
@@ -51,7 +66,8 @@ function startApiServer() {
       API_PORT: String(new URL(baseUrl).port),
       API_HOST: '127.0.0.1',
       ADMIN_ACCESS_CODE: 'test-admin-code',
-      CORS_ORIGINS: baseUrl,
+      CORS_ORIGINS: `${baseUrl},${adminSiteOrigin}`,
+      TRUST_PROXY: 'true',
       ELITE_DATA_DIR: dataDirectory,
       ELITE_SKIP_DOTENV: 'true',
     },
@@ -206,4 +222,181 @@ test('lists enrolled students and saves marks only for the selected grade and su
   assert.equal(community.marks.find((item) => item.subscriptionId === 'math-student').score, 97)
   assert.equal(community.notifications.filter((item) => item.type === 'marks').length, 3)
   assert.equal(community.imports.filter((item) => item.source === 'manual').length, 2)
+})
+
+test('allows the deployed admin origin to use credentialed, secure admin sessions', async () => {
+  const health = await fetch(`${baseUrl}/api/health`)
+  assert.equal(health.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(health.headers.get('x-frame-options'), 'DENY')
+  assert.equal(health.headers.get('cross-origin-opener-policy'), 'same-origin')
+  assert.ok(health.headers.get('strict-transport-security')?.includes('max-age='))
+
+  const preflight = await fetch(`${baseUrl}/api/admin/session`, {
+    method: 'OPTIONS',
+    headers: {
+      origin: adminSiteOrigin,
+      'access-control-request-method': 'GET',
+      'access-control-request-headers': 'content-type,x-elite-csrf',
+    },
+  })
+  assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers.get('access-control-allow-origin'), adminSiteOrigin)
+  assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true')
+
+  const login = await fetch(`${baseUrl}/api/admin/login`, {
+    method: 'POST',
+    headers: {
+      origin: adminSiteOrigin,
+      'x-forwarded-proto': 'https',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ code: 'test-admin-code' }),
+  })
+  assert.equal(login.status, 200)
+  assert.equal(login.headers.get('access-control-allow-origin'), adminSiteOrigin)
+  assert.equal(login.headers.get('access-control-allow-credentials'), 'true')
+  assert.match(login.headers.get('set-cookie'), /HttpOnly/)
+  assert.match(login.headers.get('set-cookie'), /SameSite=None/)
+  assert.match(login.headers.get('set-cookie'), /Secure/)
+})
+
+test('limits teacher data and attendance to assigned classes and keeps staff read-only', async () => {
+  const teacherPassword = 'teacher-password'
+  const staffPassword = 'staff-password'
+  const managerPassword = 'manager-password'
+  const teacherSalt = '1'.repeat(32)
+  const staffSalt = '2'.repeat(32)
+  const managerSalt = '3'.repeat(32)
+  writeStoredData('staffAccounts', {
+    accounts: [
+      {
+        id: 'teacher-account',
+        email: 'teacher@example.test',
+        role: 'teacher',
+        classes: [{ gradeId: 1, subjectId: 'math' }],
+        active: true,
+        codeSalt: teacherSalt,
+        codeHash: scryptSync(teacherPassword.toUpperCase(), Buffer.from(teacherSalt, 'hex'), 64).toString('hex'),
+      },
+      {
+        id: 'staff-account',
+        email: 'staff@example.test',
+        role: 'counselor',
+        active: true,
+        codeSalt: staffSalt,
+        codeHash: scryptSync(staffPassword.toUpperCase(), Buffer.from(staffSalt, 'hex'), 64).toString('hex'),
+      },
+      {
+        id: 'manager-account',
+        email: 'manager@example.test',
+        role: 'manager',
+        active: true,
+        codeSalt: managerSalt,
+        codeHash: scryptSync(managerPassword.toUpperCase(), Buffer.from(managerSalt, 'hex'), 64).toString('hex'),
+      },
+    ],
+  })
+
+  async function staffHeaders(email, password) {
+    const login = await fetch(`${baseUrl}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    })
+    assert.equal(login.status, 200)
+    const result = await login.json()
+    return { authorization: `Bearer ${result.sessionToken}`, role: result.staff.accessRole }
+  }
+
+  const teacher = await staffHeaders('teacher@example.test', teacherPassword)
+  assert.equal(teacher.role, 'teacher')
+  const teacherDataResponse = await fetch(`${baseUrl}/api/admin/data`, { headers: teacher })
+  assert.equal(teacherDataResponse.status, 200)
+  const teacherData = await teacherDataResponse.json()
+  assert.deepEqual(teacherData.catalog.grades[0].subjects.map((item) => item.id), ['math'])
+  assert.deepEqual(teacherData.requests, [])
+
+  const teacherRosterResponse = await fetch(
+    `${baseUrl}/api/admin/marks/roster?gradeId=1&subjectId=math`,
+    { headers: teacher },
+  )
+  assert.equal(teacherRosterResponse.status, 200)
+  const forbiddenRoster = await fetch(
+    `${baseUrl}/api/admin/marks/roster?gradeId=1&subjectId=science`,
+    { headers: teacher },
+  )
+  assert.equal(forbiddenRoster.status, 403)
+  const forbiddenMarkEntry = await fetch(`${baseUrl}/api/admin/marks/entry`, {
+    method: 'POST',
+    headers: { ...teacher, origin: baseUrl, 'X-Elite-CSRF': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      gradeId: 1,
+      subjectId: 'science',
+      exam: 'اختبار',
+      term: 'الفصل الأول',
+      maxScore: 100,
+      date: '2026-11-15',
+      entries: [{ subscriptionId: 'science-student', score: 80 }],
+    }),
+  })
+  assert.equal(forbiddenMarkEntry.status, 403)
+
+  const attendanceResponse = await fetch(`${baseUrl}/api/admin/attendance`, {
+    method: 'POST',
+    headers: { ...teacher, origin: baseUrl, 'X-Elite-CSRF': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      gradeId: 1,
+      subjectId: 'math',
+      date: '2026-11-15',
+      entries: [{ studentId: 'math-student', status: 'present' }],
+    }),
+  })
+  assert.equal(attendanceResponse.status, 200)
+  const attendanceDataResponse = await fetch(
+    `${baseUrl}/api/admin/attendance?gradeId=1&subjectId=math&date=2026-11-15`,
+    { headers: teacher },
+  )
+  assert.equal(attendanceDataResponse.status, 200)
+  assert.equal((await attendanceDataResponse.json()).records[0].status, 'present')
+  const forbiddenAttendance = await fetch(
+    `${baseUrl}/api/admin/attendance?gradeId=1&subjectId=science&date=2026-11-15`,
+    { headers: teacher },
+  )
+  assert.equal(forbiddenAttendance.status, 403)
+
+  const staff = await staffHeaders('staff@example.test', staffPassword)
+  assert.equal(staff.role, 'staff')
+  assert.equal((await fetch(`${baseUrl}/api/admin/data`, { headers: staff })).status, 200)
+  assert.equal((await fetch(`${baseUrl}/api/admin/marks/roster?gradeId=1&subjectId=math`, {
+    headers: staff,
+  })).status, 403)
+  assert.equal((await fetch(`${baseUrl}/api/admin/attendance?gradeId=1&subjectId=math&date=2026-11-15`, {
+    headers: staff,
+  })).status, 200)
+  const staffAttendance = await fetch(`${baseUrl}/api/admin/attendance`, {
+    method: 'POST',
+    headers: { ...staff, origin: baseUrl, 'X-Elite-CSRF': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      gradeId: 1,
+      subjectId: 'science',
+      date: '2026-11-16',
+      entries: [{ studentId: 'science-student', status: 'absent' }],
+    }),
+  })
+  assert.equal(staffAttendance.status, 200)
+  const forbiddenMarks = await fetch(`${baseUrl}/api/admin/marks/entry`, {
+    method: 'POST',
+    headers: { ...staff, origin: baseUrl, 'X-Elite-CSRF': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  assert.equal(forbiddenMarks.status, 403)
+
+  const manager = await staffHeaders('manager@example.test', managerPassword)
+  assert.equal(manager.role, 'admin')
+  const managerLogout = await fetch(`${baseUrl}/api/admin/logout`, {
+    method: 'POST',
+    headers: { ...manager, origin: baseUrl, 'X-Elite-CSRF': '1' },
+  })
+  assert.equal(managerLogout.status, 200)
+  assert.equal((await fetch(`${baseUrl}/api/staff/session`, { headers: manager })).status, 401)
 })

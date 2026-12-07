@@ -5,14 +5,21 @@ abstract final class EliteColors {
   static const wine = Color(0xFF7B1230);
   static const wineLight = Color(0xFFA63853);
   static const deepWine = Color(0xFF4F0A1E);
-  static const gold = Color(0xFFC19A3D);
-  static const goldPale = Color(0xFFECD48C);
-  static const paper = Color(0xFFF8F5F6);
-  static const surface = Color(0xFFFFFFFF);
-  static const muted = Color(0xFF765962);
-  static const line = Color(0xFFE7DCE0);
+  static const gold = Color(0xFFC9AD83);
+  static const goldPale = Color(0xFFF2E6D3);
+  static const paper = Color(0xFFF5EBDD);
+  static const surface = Color(0xFFFFFCF6);
+  static const muted = Color(0xFF78665F);
+  static const line = Color(0xFFE6D8C5);
+  static const inputLine = Color(0xFFE6D8C5);
+  static const tabLine = Color(0xFFE6D8C5);
+  static const tabText = Color(0xFF78665F);
+  static const secondarySurface = Color(0xFFF0E4D3);
   static const green = Color(0xFF39735F);
+  static const greenSurface = Color(0xFFEAF4EF);
   static const red = Color(0xFFB94D55);
+  static const redSurface = Color(0xFFFBEAEC);
+  static const redText = Color(0xFF8E3038);
 }
 
 ThemeData buildEliteTheme() {
@@ -27,14 +34,21 @@ ThemeData buildEliteTheme() {
       ).copyWith(
         outline: EliteColors.line,
         outlineVariant: EliteColors.line,
-        surfaceContainerLow: const Color(0xFFFCF9FA),
-        surfaceContainer: const Color(0xFFF5F0F2),
+        surfaceContainerLow: EliteColors.secondarySurface,
+        surfaceContainer: EliteColors.paper,
         onSurface: EliteColors.ink,
         onSurfaceVariant: EliteColors.muted,
       );
 
   return ThemeData(
     useMaterial3: true,
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: ZoomPageTransitionsBuilder(
+          allowSnapshotting: true,
+        ),
+      },
+    ),
     fontFamily: 'Noto Sans Arabic',
     colorScheme: scheme,
     scaffoldBackgroundColor: EliteColors.paper,
@@ -69,11 +83,11 @@ ThemeData buildEliteTheme() {
       hintStyle: const TextStyle(color: EliteColors.muted),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: EliteColors.line),
+        borderSide: const BorderSide(color: EliteColors.inputLine),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: EliteColors.line),
+        borderSide: const BorderSide(color: EliteColors.inputLine),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
@@ -129,6 +143,17 @@ ThemeData buildEliteTheme() {
         height: 1.6,
         fontWeight: FontWeight.w500,
       ),
+      bodySmall: TextStyle(color: EliteColors.muted, fontSize: 12, height: 1.5),
+      labelLarge: TextStyle(
+        color: EliteColors.ink,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+      ),
+      labelMedium: TextStyle(
+        color: EliteColors.muted,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
       labelSmall: TextStyle(
         color: EliteColors.muted,
         fontSize: 11,
@@ -164,7 +189,7 @@ ThemeData buildEliteTheme() {
       height: 68,
       elevation: 0,
       backgroundColor: EliteColors.surface,
-      indicatorColor: Color(0xFFF6E8ED),
+      indicatorColor: EliteColors.secondarySurface,
       labelTextStyle: const WidgetStatePropertyAll(
         TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
       ),
@@ -425,9 +450,7 @@ class InlineMessage extends StatelessWidget {
     width: double.infinity,
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      color: isError
-          ? EliteColors.red.withValues(alpha: .08)
-          : EliteColors.green.withValues(alpha: .08),
+      color: isError ? EliteColors.redSurface : EliteColors.greenSurface,
       borderRadius: BorderRadius.circular(14),
       border: Border.all(
         color: (isError ? EliteColors.red : EliteColors.green).withValues(
@@ -438,7 +461,7 @@ class InlineMessage extends StatelessWidget {
     child: Text(
       message,
       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: isError ? EliteColors.red : EliteColors.green,
+        color: isError ? EliteColors.redText : EliteColors.green,
       ),
     ),
   );

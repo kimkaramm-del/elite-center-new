@@ -19,13 +19,15 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+String buildApiRequestDedupeKey(String method, Uri uri, String? sessionToken) =>
+    '$method:${uri.toString()}:${sessionToken ?? 'public'}';
+
 class EliteApi {
   EliteApi._();
 
   static final EliteApi instance = EliteApi._();
   static const _tokenKey = 'elite-center:student-session';
-  static String get _apiBase =>
-      RemoteConfigService.instance.current.apiBaseUrl;
+  static String get _apiBase => RemoteConfigService.instance.current.apiBaseUrl;
   static const _requestTimeout = Duration(seconds: 12);
   static const _secureStorage = FlutterSecureStorage();
 
@@ -58,7 +60,12 @@ class EliteApi {
     bool cacheable = false,
     bool forceRefresh = false,
   }) async {
-    final dedupeKey = '$method:${Uri.parse('$_apiBase$path').toString()}';
+    final uri = Uri.parse('$_apiBase$path');
+    final dedupeKey = buildApiRequestDedupeKey(
+      method,
+      uri,
+      authenticated ? _token : null,
+    );
     if (method == 'GET' && !forceRefresh) {
       final existing = _inFlightRequests[dedupeKey];
       if (existing != null) return existing;
@@ -76,7 +83,6 @@ class EliteApi {
       headers['authorization'] = 'Bearer $_token';
     }
 
-    final uri = Uri.parse('$_apiBase$path');
     late http.Response response;
     Future<JsonMap> operation;
     operation = () async {
@@ -190,9 +196,15 @@ class EliteApi {
     }
   }
 
-  Future<void> logout() async {
+  Future<void> logout({String? firebaseInstallationId}) async {
     try {
-      await request('/api/logout', method: 'POST');
+      await request(
+        '/api/logout',
+        method: 'POST',
+        body: firebaseInstallationId == null
+            ? null
+            : {'firebaseInstallationId': firebaseInstallationId},
+      );
     } finally {
       await clearSession();
     }
@@ -221,9 +233,39 @@ class EliteApi {
 
   Future<JsonMap> profile() => request('/api/profile');
 
+  Future<JsonMap> updateTeacherLearningContent({
+    List<JsonMap>? studyTips,
+    List<JsonMap>? schedule,
+  }) => request(
+    '/api/teacher/learning-content',
+    method: 'PUT',
+    body: {'studyTips': ?studyTips, 'schedule': ?schedule},
+  );
+
   Future<JsonMap> myRequests() => request('/api/my-requests');
 
   Future<JsonMap> marks() => request('/api/marks');
+
+  Future<JsonMap> rewards({required String month}) =>
+      request('/api/rewards?month=${Uri.encodeQueryComponent(month)}');
+
+  Future<JsonMap> submitHomework({
+    required String assignmentId,
+    required String text,
+  }) => request(
+    '/api/rewards/homework',
+    method: 'POST',
+    body: {'assignmentId': assignmentId, 'text': text},
+  );
+
+  Future<JsonMap> objectToRewardStatement({
+    required String month,
+    required String reason,
+  }) => request(
+    '/api/rewards/objection',
+    method: 'POST',
+    body: {'month': month, 'reason': reason},
+  );
 
   Future<JsonMap> announcements() => request('/api/announcements');
 
@@ -264,7 +306,20 @@ class EliteApi {
   Future<JsonMap> markNotificationRead(String id) =>
       request('/api/notifications/$id/read', method: 'POST');
 
+  Future<JsonMap> markNotificationSectionRead(String type) => request(
+    '/api/notifications/read-section',
+    method: 'POST',
+    body: {'type': type},
+  );
+
   Future<JsonMap> notifications() => request('/api/notifications');
+
+  Future<JsonMap> registerNotificationDevice(String firebaseInstallationId) =>
+      request(
+        '/api/notifications/device',
+        method: 'POST',
+        body: {'firebaseInstallationId': firebaseInstallationId},
+      );
 
   void close() => _client.close();
 }

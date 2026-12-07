@@ -80,6 +80,23 @@ class ApiCache {
     }
   }
 
+  Future<void> clear() async {
+    try {
+      final preferences = await _preferences;
+      final keys = preferences
+          .getKeys()
+          .where((key) => key.startsWith(_keyPrefix))
+          .toList();
+      for (final key in keys) {
+        await preferences.remove(key);
+      }
+    } on PlatformException catch (error) {
+      debugPrint('Unable to clear API cache: $error');
+    } on MissingPluginException {
+      debugPrint('API cache storage is unavailable while clearing.');
+    }
+  }
+
   Future<void> _remove(String path) async {
     try {
       await (await _preferences).remove('$_keyPrefix$path');

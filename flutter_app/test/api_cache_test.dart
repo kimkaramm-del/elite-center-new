@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:elite_center/data/api_cache.dart';
+import 'package:elite_center/data/api_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -25,5 +26,14 @@ void main() {
     expect(cached?.payload, payload);
     expect(cached?.isFresh, isTrue);
     expect(cached?.isUsableOffline, isTrue);
+  });
+
+  test('authenticated request dedupe keys include the student session', () {
+    final uri = Uri.parse('https://api.example.test/api/marks');
+
+    final first = buildApiRequestDedupeKey('GET', uri, 'student-a');
+    final second = buildApiRequestDedupeKey('GET', uri, 'student-b');
+
+    expect(first, isNot(second));
   });
 }

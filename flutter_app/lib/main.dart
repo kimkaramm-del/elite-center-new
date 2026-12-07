@@ -18,6 +18,7 @@ import 'widgets/education_widgets.dart' as education;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   await RemoteConfigService.instance.initialize();
   try {
     await FirebaseMessagingService.initialize();
@@ -28,7 +29,7 @@ Future<void> main() async {
     const SystemUiOverlayStyle(
       statusBarColor: EliteColors.paper,
       statusBarIconBrightness: Brightness.dark,
-      systemNavigationBarColor: Colors.white,
+      systemNavigationBarColor: EliteColors.paper,
       systemNavigationBarIconBrightness: Brightness.dark,
     ),
   );
@@ -74,6 +75,30 @@ class _EliteCenterAppState extends State<EliteCenterApp> {
         _startupError = null;
       });
       if (!context.mounted) return;
+      try {
+        if (await NotificationPermission.isEnabled()) return;
+      } on FirebaseException catch (error) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تعذر التحقق من أذونات الإشعارات: ${error.message ?? error.code}',
+            ),
+          ),
+        );
+        return;
+      } on PlatformException catch (error) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تعذر التحقق من أذونات الإشعارات: ${error.message ?? error.code}',
+            ),
+          ),
+        );
+        return;
+      }
+      if (!context.mounted) return;
       final allowNotifications = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -100,7 +125,9 @@ class _EliteCenterAppState extends State<EliteCenterApp> {
   }
 
   Future<void> _logout() async {
-    await EliteApi.instance.logout();
+    final installationId =
+        await FirebaseMessagingService.currentInstallationIdIfAuthorized();
+    await EliteApi.instance.logout(firebaseInstallationId: installationId);
     await GoogleAuthService.signOut();
     if (mounted) {
       setState(() {
@@ -116,10 +143,28 @@ class _EliteCenterAppState extends State<EliteCenterApp> {
     debugShowCheckedModeBanner: false,
     theme: buildEliteTheme(),
     darkTheme: buildEliteDarkTheme(),
-    themeMode: ThemeMode.system,
+    themeMode: ThemeMode.light,
     locale: const Locale('ar'),
     supportedLocales: const [Locale('ar'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    builder: (context, child) => Column(
+      children: [
+        Expanded(child: child ?? const SizedBox.shrink()),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Text(
+              '𝐃𝐞𝐯𝐞𝐥𝐨𝐩𝐞𝐝 𝐛𝐲 𝐒𝐯𝐒-𝐓𝐄𝐂',
+              textAlign: TextAlign.center,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: EliteColors.muted),
+            ),
+          ),
+        ),
+      ],
+    ),
     home: _isRestoring
         ? const _StartupScreen()
         : _HomeShell(
@@ -166,12 +211,15 @@ class _StartupScreen extends StatelessWidget {
                 color: EliteColors.wine,
                 shape: BoxShape.circle,
               ),
-              child: Image.asset(
-                'assets/elite-logo.webp',
-                errorBuilder: (_, _, _) => const Icon(
-                  Icons.school_rounded,
-                  color: EliteColors.gold,
-                  size: 40,
+              child: ClipOval(
+                child: Image.asset(
+                  'assets/elite-logo.webp',
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.school_rounded,
+                    color: EliteColors.gold,
+                    size: 40,
+                  ),
                 ),
               ),
             ),
@@ -224,18 +272,25 @@ class _HomeShell extends StatefulWidget {
   State<_HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<_HomeShell> {
+class _HomeShellState extends State<_HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   int _unreadNotifications = 0;
+  Map<String, int> _unreadByType = {};
   bool _showStartupError = true;
   late final StreamSubscription<RemoteMessage> _foregroundSubscription;
+  late final StreamSubscription<String> _installationSubscription;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.student != null) _loadUnreadNotifications();
     _foregroundSubscription = FirebaseMessagingService.foregroundMessages
         .listen(_showNotification);
+    _installationSubscription = FirebaseMessagingService.installationIds.listen(
+      (_) => _registerNotificationDevice(),
+    );
+    if (widget.student != null) _registerNotificationDevice();
   }
 
   @override
@@ -243,8 +298,19 @@ class _HomeShellState extends State<_HomeShell> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.student == null && widget.student != null) {
       _loadUnreadNotifications();
+      _registerNotificationDevice();
     } else if (oldWidget.student != null && widget.student == null) {
-      setState(() => _unreadNotifications = 0);
+      setState(() {
+        _unreadNotifications = 0;
+        _unreadByType = {};
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.student != null) {
+      _loadUnreadNotifications();
     }
   }
 
@@ -252,19 +318,45 @@ class _HomeShellState extends State<_HomeShell> {
     try {
       final result = await EliteApi.instance.notifications();
       if (!mounted) return;
-      setState(() => _unreadNotifications = result['unreadCount'] as int? ?? 0);
-    } on ApiException {
-      if (mounted) setState(() => _unreadNotifications = 0);
+      final unreadByType = <String, int>{};
+      for (final item in asJsonList(result['items'])) {
+        if (item['isRead'] == true) continue;
+        final type = item['type'];
+        if (type is String) {
+          unreadByType.update(type, (count) => count + 1, ifAbsent: () => 1);
+        }
+      }
+      setState(() {
+        _unreadNotifications = result['unreadCount'] as int? ?? 0;
+        _unreadByType = unreadByType;
+      });
+    } on ApiException catch (error) {
+      debugPrint('Unread notifications could not be refreshed: ${error.message}');
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _foregroundSubscription.cancel();
+    _installationSubscription.cancel();
     super.dispose();
   }
 
+  Future<void> _registerNotificationDevice() async {
+    if (!EliteApi.instance.hasSession) return;
+    try {
+      final installationId =
+          await FirebaseMessagingService.currentInstallationIdIfAuthorized();
+      if (installationId == null || !mounted) return;
+      await EliteApi.instance.registerNotificationDevice(installationId);
+    } on ApiException catch (error) {
+      debugPrint('Notification device registration failed: ${error.message}');
+    }
+  }
+
   void _showNotification(RemoteMessage message) {
+    unawaited(_loadUnreadNotifications());
     final title = message.notification?.title;
     final body = message.notification?.body;
     final text = [
@@ -272,6 +364,12 @@ class _HomeShellState extends State<_HomeShell> {
       body,
     ].whereType<String>().where((part) => part.isNotEmpty).join('\n');
     if (text.isEmpty || !mounted) return;
+    unawaited(
+      NotificationPermission.showLocalNotification(
+        title: title ?? 'مركز النخبة',
+        body: body ?? text,
+      ),
+    );
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
@@ -296,6 +394,7 @@ class _HomeShellState extends State<_HomeShell> {
       ),
       AccountScreen(
         student: widget.student,
+        unreadByType: _unreadByType,
         onLogin: () => widget.onLogin(context),
         onLogout: widget.onLogout,
         onUnreadChanged: _loadUnreadNotifications,
@@ -325,7 +424,11 @@ class _HomeShellState extends State<_HomeShell> {
       bottomNavigationBar: _EliteNavigationBar(
         selectedIndex: _selectedIndex,
         unreadNotifications: _unreadNotifications,
-        onSelected: (index) => setState(() => _selectedIndex = index),
+        onSelected: (index) {
+          if (index == _selectedIndex) return;
+          HapticFeedback.selectionClick();
+          setState(() => _selectedIndex = index);
+        },
       ),
     );
   }
@@ -347,6 +450,7 @@ class _EliteNavigationBar extends StatelessWidget {
     top: false,
     child: NavigationBar(
       selectedIndex: selectedIndex,
+      animationDuration: const Duration(milliseconds: 180),
       onDestinationSelected: onSelected,
       destinations: [
         const NavigationDestination(

@@ -1,5 +1,34 @@
 services:
-  - type: static
+  - type: web
+    runtime: static
+    name: elite-center-admin
+    rootDir: admin-panel
+    buildCommand: node build.mjs
+    staticPublishPath: ./dist
+    envVars:
+      - key: API_BASE_URL
+        value: https://elite-center-server.onrender.com
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), payment=()
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /*
+        name: Cross-Origin-Resource-Policy
+        value: same-origin
+      - path: /*
+        name: Content-Security-Policy
+        value: default-src 'self'; connect-src 'self' https:; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+  - type: web
+    runtime: static
     name: elite-centre-remote-config
     rootDir: remote-config
     buildCommand: node ../scripts/validate-remote-config.mjs
@@ -37,6 +66,8 @@ services:
         value: /var/data
       - key: TRUST_PROXY
         value: "true"
+      - key: CORS_ORIGINS
+        value: https://elite-center-admin.onrender.com
       - key: ADMIN_ACCESS_CODE
         sync: false
       - key: FIREBASE_PROJECT_ID

@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../data/api_client.dart';
+import '../data/firebase_messaging_service.dart';
 import '../data/google_auth_service.dart';
+import '../data/notification_permission.dart';
 import '../theme.dart';
 import '../widgets/education_widgets.dart' as education;
 
@@ -84,6 +86,8 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
+    } on GoogleAuthCancelledException {
+      if (mounted) setState(() => _error = null);
     } on FirebaseAuthException catch (error) {
       if (mounted) {
         setState(
@@ -93,7 +97,15 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } on GoogleSignInException catch (error) {
       if (mounted) {
-        setState(() => _error = 'تعذر إكمال تسجيل الدخول إلى Google: $error');
+        setState(() {
+          switch (error.code) {
+            case GoogleSignInExceptionCode.canceled:
+              _error = null;
+              break;
+            default:
+              _error = 'تعذر إكمال تسجيل الدخول بحساب Google.';
+          }
+        });
       }
     } on PlatformException catch (error) {
       if (mounted) {
@@ -232,7 +244,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ? 'حساب الأستاذ لا يُفعّل ولا تظهر شارة الأستاذ قبل موافقة إدارة المركز.'
                           : 'يجب أن يطابق بريد Google البريد المسجل لدى المركز. تحفظ جلسة API في التخزين الآمن.',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: EliteColors.muted,
                         fontSize: 11,
                         height: 1.5,
@@ -256,7 +268,7 @@ class _LoginScreenState extends State<LoginScreen> {
               style: OutlinedButton.styleFrom(
                 foregroundColor: EliteColors.wine,
                 minimumSize: const Size.fromHeight(52),
-                side: const BorderSide(color: EliteColors.line),
+                side: BorderSide(color: EliteColors.line),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
                 ),
@@ -340,8 +352,38 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         'programType': 'center',
         'subjectIds': _selectedSubjects.toList(),
       };
-      if (widget.googleEmail != null) {
-        values['googleIdToken'] = await GoogleAuthService.refreshIdToken();
+      if (widget.googleEmail != null &&
+          FirebaseMessagingService.isInitialized) {
+        final googleIdToken = await GoogleAuthService.refreshIdToken();
+        if (!mounted) return;
+        values['googleIdToken'] = googleIdToken;
+        final allowNotifications = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('تلقي تحديثات طلبك؟'),
+            content: const Text(
+              'يمكننا إرسال إشعار عند موافقة الإدارة على طلب التسجيل.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('ليس الآن'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('تفعيل الإشعارات'),
+              ),
+            ],
+          ),
+        );
+        if (allowNotifications == true) {
+          await NotificationPermission.requestOnce();
+          final installationId =
+              await FirebaseMessagingService.currentInstallationIdIfAuthorized();
+          if (installationId != null) {
+            values['firebaseInstallationId'] = installationId;
+          }
+        }
       }
       final result = await EliteApi.instance.registrationRequest(values);
       if (!mounted) return;
@@ -358,6 +400,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         setState(
           () => _message =
               'تعذر التحقق من حساب Google: ${error.message ?? error.code}',
+        );
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(
+          () => _message =
+              'تعذر تفعيل إشعارات الطلب: ${error.message ?? error.code}',
         );
       }
     } on StateError catch (error) {
@@ -546,7 +595,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                     ListTileControlAffinity.leading,
                                 title: Text(
                                   subject['name'] as String? ?? '',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,
                                   ),

@@ -282,3 +282,22 @@ textarea:focus {
   border-color: #7b1230;
   box-shadow: 0 0 0 3px rgba(123, 18, 48, .10);
 }
+
+dialog.form-dialog select,
+.toolbar select {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #e7dce0;
+  border-radius: 9px;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+.toolbar select { width: auto; min-width: 200px; }
+.content-card { margin-bottom: 18px; padding: 16px; border: 1px solid #e7dce0; border-radius: 12px; }
+.content-card .view-heading { margin-bottom: 10px; }
+.content-card h3 { margin: 0; }
+dialog.form-dialog .check-group { margin: 0; padding: 10px 12px; border: 1px solid #e7dce0; border-radius: 9px; }
+dialog.form-dialog .check-group legend { padding: 0 6px; font-weight: 600; }
+dialog.form-dialog .check-item { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+dialog.form-dialog .check-item input { width: auto; }

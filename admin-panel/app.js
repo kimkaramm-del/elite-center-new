@@ -173,20 +173,52 @@
     const form = element('form')
     form.method = 'dialog'
     form.append(element('h3', title))
-    const inputs = {}
+    const readers = {}
     for (const field of fields) {
+      if (field.choices && field.multiple) {
+        const group = element('fieldset', undefined, 'check-group')
+        group.append(element('legend', field.label))
+        const boxes = []
+        for (const choice of field.choices) {
+          const item = element('label', undefined, 'check-item')
+          const box = element('input')
+          box.type = 'checkbox'
+          box.value = choice.value
+          box.checked = (field.value || []).includes(choice.value)
+          item.append(box, element('span', choice.label))
+          group.append(item)
+          boxes.push(box)
+        }
+        if (!field.choices.length) group.append(element('p', field.emptyText || 'لا توجد خيارات.', 'muted'))
+        form.append(group)
+        readers[field.name] = () => boxes.filter((box) => box.checked).map((box) => box.value)
+        continue
+      }
       const label = element('label', field.label)
-      const input = element(field.multiline ? 'textarea' : 'input')
-      if (field.multiline) input.rows = 4
-      else input.type = field.type || 'text'
+      let input
+      if (field.choices) {
+        input = element('select')
+        for (const choice of field.choices) {
+          const option = element('option', choice.label)
+          option.value = choice.value
+          input.append(option)
+        }
+      } else {
+        input = element(field.multiline ? 'textarea' : 'input')
+        if (field.multiline) {
+          input.rows = 4
+          input.classList.add('rtl')
+        } else input.type = field.type || 'text'
+      }
       input.value = field.value ?? ''
       if (field.required) input.required = true
       if (field.maxLength) input.maxLength = field.maxLength
+      if (field.min !== undefined) input.min = field.min
       if (field.placeholder) input.placeholder = field.placeholder
       if (field.disabled) input.disabled = true
       label.append(input)
       form.append(label)
-      inputs[field.name] = input
+      readers[field.name] = () => input.value
     }
     const actions = element('div', undefined, 'dialog-actions')
     const save = element('button', submitLabel, 'button primary')
@@ -201,7 +233,7 @@
       save.disabled = true
       try {
         const values = {}
-        for (const [name, input] of Object.entries(inputs)) values[name] = input.value
+        for (const [name, read] of Object.entries(readers)) values[name] = read()
         await onSubmit(values)
         closeDialogAnimated(dialog)
         await refreshData()
@@ -599,7 +631,562 @@
       : ['المحتوى', 'الكاتب', 'الحالة'], posts))
   }
 
+  // ===== محتوى التطبيق: واجهة تفاعلية بدل محرر JSON =====
+  let contentSection = 'grades'
+  let scheduleGradeId = null
+  const weekDays = ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة']
+
+  // يجلب أحدث نسخة من الكتالوج قبل التعديل حتى لا نمسح تعديلات الأساتذة أو مدير آخر
+  async function changeCatalog(mutate, message) {
+    const fresh = await api('/api/admin/data')
+    const catalog = structuredClone(fresh.catalog)
+    if (!catalog.settings || typeof catalog.settings !== 'object') catalog.settings = {}
+    mutate(catalog)
+    await api('/api/admin/catalog', { method: 'PUT', body: catalog })
+    if (message) showNotice(message)
+  }
+
+  function choicesOf(values) {
+    return values.map((value) => ({ value, label: value }))
+  }
+
+  function teacherNames(extra = []) {
+    const names = (currentData.teachers || []).map((teacher) => teacher.displayName).filter(Boolean)
+    return [...new Set([...names, ...extra])]
+  }
+
+  function timeToText(value) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || ''))
+    if (!match) return ''
+    const hour = Number(match[1])
+    return `${hour % 12 || 12}:${match[2]} ${hour >= 12 ? 'م' : 'ص'}`
+  }
+
+  function textToTime(text) {
+    const match = /^(\d{1,2}):(\d{2})\s*([صم])$/.exec(String(text || '').trim())
+    if (!match) return ''
+    const hour = (Number(match[1]) % 12) + (match[3] === 'م' ? 12 : 0)
+    return `${String(hour).padStart(2, '0')}:${match[2]}`
+  }
+
+  function slotMinutes(slot) {
+    const time = textToTime(slot.time)
+    return time ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : 0
+  }
+
+  function sameSlot(a, b) {
+    return a.subject === b.subject && a.day === b.day && a.time === b.time && (a.teacher || '') === (b.teacher || '')
+  }
+
+  function nextGradeId(grades) {
+    const next = Math.max(0, ...grades.map((grade) => grade.id)) + 1
+    if (next <= 20) return next
+    for (let id = 1; id <= 20; id += 1) if (!grades.some((grade) => grade.id === id)) return id
+    throw new Error('وصلت للحد الأقصى من الصفوف (20 صفاً).')
+  }
+
+  function newSubjectId(subjects) {
+    let id
+    do id = `s${Math.random().toString(36).slice(2, 8)}`
+    while (subjects.some((subject) => subject.id === id))
+    return id
+  }
+
+  function sectionHeading(title, ...actions) {
+    const head = element('div', undefined, 'view-heading')
+    head.append(element('h3', title))
+    const box = element('div', undefined, 'heading-actions')
+    box.append(...actions)
+    head.append(box)
+    return head
+  }
+
+  function primaryButton(label, onClick) {
+    const node = element('button', label, 'button primary')
+    node.type = 'button'
+    node.addEventListener('click', onClick)
+    return node
+  }
+
   function renderCatalog() {
+    const sections = [
+      ['grades', 'الصفوف والمواد'],
+      ['schedule', 'جدول الحصص'],
+      ['news', 'الأخبار'],
+      ['tips', 'النصائح'],
+      ['settings', 'بيانات المركز'],
+      ['advanced', 'متقدم (JSON)'],
+    ]
+    const nav = element('div', undefined, 'toolbar')
+    for (const [key, label] of sections) {
+      const node = element('button', label, `button small ${contentSection === key ? 'primary' : 'secondary'}`)
+      node.type = 'button'
+      node.addEventListener('click', () => {
+        contentSection = key
+        render()
+      })
+      nav.append(node)
+    }
+    view.append(nav)
+    const renderers = {
+      grades: renderGradesSection,
+      schedule: renderScheduleSection,
+      news: renderNewsSection,
+      tips: renderTipsSection,
+      settings: renderSettingsSection,
+      advanced: renderCatalogJson,
+    }
+    renderers[contentSection]()
+  }
+
+  // ---------- الصفوف والمواد ----------
+  function gradeFields(grade = {}) {
+    const stages = new Set(['المرحلة الإعدادية', 'المرحلة الثانوية'])
+    for (const item of currentData.catalog.grades) stages.add(item.stage)
+    if (grade.stage) stages.add(grade.stage)
+    return [
+      { name: 'name', label: 'الاسم المختصر (يظهر في القوائم)', value: grade.name, required: true, maxLength: 100 },
+      { name: 'title', label: 'العنوان الكامل', value: grade.title, required: true, maxLength: 100 },
+      { name: 'stage', label: 'المرحلة', choices: choicesOf([...stages]), value: grade.stage ?? 'المرحلة الإعدادية' },
+    ]
+  }
+
+  function subjectFields(subject = {}) {
+    const current = subject.teachers || []
+    return [
+      { name: 'name', label: 'اسم المادة', value: subject.name, required: true, maxLength: 100 },
+      { name: 'price', label: 'السعر', type: 'number', min: 0, value: subject.price ?? 0, required: true },
+      { name: 'currency', label: 'العملة', value: subject.currency ?? '$', maxLength: 8 },
+      {
+        name: 'teachers',
+        label: 'أساتذة المادة',
+        multiple: true,
+        choices: choicesOf(teacherNames(current)),
+        value: current,
+        emptyText: 'لا يوجد أساتذة بعد. أضفهم من قسم «الأساتذة» ثم ارجع هنا.',
+      },
+    ]
+  }
+
+  function renderGradesSection() {
+    const grades = currentData.catalog.grades
+    view.append(sectionHeading('صفوف المركز ومواده', primaryButton('＋ إضافة صف', () => openForm({
+      title: 'إضافة صف',
+      fields: gradeFields(),
+      submitLabel: 'إضافة',
+      onSubmit: (values) => changeCatalog((draft) => {
+        draft.grades.push({
+          id: nextGradeId(draft.grades),
+          name: values.name.trim(),
+          title: values.title.trim(),
+          stage: values.stage,
+          subjects: [],
+        })
+      }, 'تمت إضافة الصف. أضف له المواد من زر «إضافة مادة».'),
+    }))))
+    if (!grades.length) {
+      view.append(element('p', 'لا توجد صفوف بعد. ابدأ بإضافة صف.', 'empty'))
+      return
+    }
+    grades.forEach((grade, index) => view.append(gradeCard(grade, index, grades.length)))
+  }
+
+  function gradeCard(grade, index, total) {
+    const card = element('section', undefined, 'content-card')
+    const move = (direction) => () => changeCatalog((draft) => {
+      const from = draft.grades.findIndex((item) => item.id === grade.id)
+      const to = from + direction
+      if (from < 0 || to < 0 || to >= draft.grades.length) return
+      ;[draft.grades[from], draft.grades[to]] = [draft.grades[to], draft.grades[from]]
+    })
+    const up = button('↑', move(-1))
+    up.title = 'تحريك الصف للأعلى'
+    up.disabled = index === 0
+    const down = button('↓', move(1))
+    down.title = 'تحريك الصف للأسفل'
+    down.disabled = index === total - 1
+    card.append(sectionHeading(
+      `${grade.title} — ${grade.stage}`,
+      up,
+      down,
+      button('تعديل الصف', async () => openForm({
+        title: 'تعديل الصف',
+        fields: gradeFields(grade),
+        onSubmit: (values) => changeCatalog((draft) => {
+          const target = draft.grades.find((item) => item.id === grade.id)
+          if (!target) throw new Error('الصف لم يعد موجوداً. حدّث الصفحة.')
+          Object.assign(target, { name: values.name.trim(), title: values.title.trim(), stage: values.stage })
+        }, 'تم تعديل الصف.'),
+      })),
+      button('حذف الصف', async () => openConfirm({
+        title: `حذف ${grade.title}`,
+        message: 'سيختفي الصف مع كل مواده وجدول حصصه من التطبيق، وقد تتأثر بيانات الطلاب المسجلين فيه. هل أنت متأكد؟',
+        confirmLabel: 'حذف الصف',
+        danger: true,
+        onConfirm: () => changeCatalog((draft) => {
+          draft.grades = draft.grades.filter((item) => item.id !== grade.id)
+        }, 'تم حذف الصف.'),
+      }), 'danger'),
+    ))
+    const addSubject = primaryButton('＋ إضافة مادة', () => openForm({
+      title: `إضافة مادة إلى ${grade.title}`,
+      fields: subjectFields(),
+      submitLabel: 'إضافة',
+      onSubmit: (values) => changeCatalog((draft) => {
+        const target = draft.grades.find((item) => item.id === grade.id)
+        if (!target) throw new Error('الصف لم يعد موجوداً. حدّث الصفحة.')
+        if (!(Number(values.price) >= 0)) throw new Error('السعر غير صالح.')
+        target.subjects.push({
+          id: newSubjectId(target.subjects),
+          name: values.name.trim(),
+          teachers: values.teachers,
+          price: Number(values.price),
+          currency: values.currency.trim(),
+        })
+      }, 'تمت إضافة المادة.'),
+    }))
+    addSubject.classList.add('small')
+    const toolbar = element('div', undefined, 'toolbar')
+    toolbar.append(addSubject)
+    card.append(toolbar)
+    const rows = grade.subjects.map((subject) => {
+      const row = element('tr')
+      cell(row, subject.name)
+      cell(row, `${subject.price} ${subject.currency || ''}`.trim())
+      cell(row, (subject.teachers || []).join('، '))
+      actionCell(row, [
+        button('تعديل', async () => openForm({
+          title: `تعديل ${subject.name}`,
+          fields: subjectFields(subject),
+          onSubmit: (values) => changeCatalog((draft) => {
+            const target = draft.grades.find((item) => item.id === grade.id)
+            const item = target?.subjects.find((entry) => entry.id === subject.id)
+            if (!item) throw new Error('المادة لم تعد موجودة. حدّث الصفحة.')
+            if (!(Number(values.price) >= 0)) throw new Error('السعر غير صالح.')
+            const newName = values.name.trim()
+            // الجدول يربط الحصص باسم المادة، فنحدّثه عند تغيير الاسم
+            for (const slot of target.schedule || []) if (slot.subject === item.name) slot.subject = newName
+            Object.assign(item, {
+              name: newName,
+              teachers: values.teachers,
+              price: Number(values.price),
+              currency: values.currency.trim(),
+            })
+          }, 'تم تعديل المادة.'),
+        })),
+        button('حذف', async () => openConfirm({
+          title: `حذف ${subject.name}`,
+          message: 'ستُحذف المادة وحصصها من جدول هذا الصف. هل أنت متأكد؟',
+          confirmLabel: 'حذف المادة',
+          danger: true,
+          onConfirm: () => changeCatalog((draft) => {
+            const target = draft.grades.find((item) => item.id === grade.id)
+            if (!target) return
+            target.subjects = target.subjects.filter((entry) => entry.id !== subject.id)
+            if (target.schedule) target.schedule = target.schedule.filter((slot) => slot.subject !== subject.name)
+          }, 'تم حذف المادة.'),
+        }), 'danger'),
+      ])
+      return row
+    })
+    card.append(table(['المادة', 'السعر', 'الأساتذة', 'إجراءات'], rows))
+    return card
+  }
+
+  // ---------- جدول الحصص ----------
+  function slotFields(grade, slot = {}) {
+    const subjectNames = grade.subjects.map((subject) => subject.name)
+    if (slot.subject && !subjectNames.includes(slot.subject)) subjectNames.push(slot.subject)
+    const currentTime = textToTime(slot.time)
+    return [
+      { name: 'subject', label: 'المادة', choices: choicesOf(subjectNames), value: slot.subject ?? subjectNames[0] },
+      { name: 'day', label: 'اليوم', choices: choicesOf(weekDays), value: slot.day ?? weekDays[0] },
+      {
+        name: 'time',
+        label: slot.time && !currentTime ? `الوقت (الحالي: ${slot.time} — اتركه فارغاً للإبقاء عليه)` : 'الوقت',
+        type: 'time',
+        value: currentTime,
+        required: !slot.time,
+      },
+      {
+        name: 'teacher',
+        label: 'الأستاذ',
+        choices: [{ value: '', label: '— بدون —' }, ...choicesOf(teacherNames(slot.teacher ? [slot.teacher] : []))],
+        value: slot.teacher ?? '',
+      },
+    ]
+  }
+
+  function slotFromValues(values, previous) {
+    const time = values.time ? timeToText(values.time) : previous?.time
+    if (!values.subject) throw new Error('أضف مادة للصف أولاً من قسم «الصفوف والمواد».')
+    if (!time) throw new Error('اختر وقت الحصة.')
+    return { subject: values.subject, day: values.day, time, teacher: values.teacher }
+  }
+
+  function renderScheduleSection() {
+    const grades = currentData.catalog.grades
+    if (!grades.length) {
+      view.append(element('p', 'أضف صفاً أولاً من قسم «الصفوف والمواد».', 'empty'))
+      return
+    }
+    if (!grades.some((grade) => grade.id === scheduleGradeId)) scheduleGradeId = grades[0].id
+    const grade = grades.find((item) => item.id === scheduleGradeId)
+    const toolbar = element('div', undefined, 'toolbar')
+    const picker = element('select')
+    picker.setAttribute('aria-label', 'اختيار الصف')
+    for (const item of grades) {
+      const option = element('option', item.title)
+      option.value = String(item.id)
+      picker.append(option)
+    }
+    picker.value = String(grade.id)
+    picker.addEventListener('change', () => {
+      scheduleGradeId = Number(picker.value)
+      render()
+    })
+    toolbar.append(picker, primaryButton('＋ إضافة حصة', () => openForm({
+      title: `إضافة حصة — ${grade.title}`,
+      fields: slotFields(grade),
+      submitLabel: 'إضافة',
+      onSubmit: (values) => changeCatalog((draft) => {
+        const target = draft.grades.find((item) => item.id === grade.id)
+        if (!target) throw new Error('الصف لم يعد موجوداً. حدّث الصفحة.')
+        target.schedule = [...(target.schedule || []), slotFromValues(values)]
+      }, 'تمت إضافة الحصة.'),
+    })))
+    view.append(toolbar)
+    const slots = [...(grade.schedule || [])].sort((a, b) =>
+      weekDays.indexOf(a.day) - weekDays.indexOf(b.day) || slotMinutes(a) - slotMinutes(b))
+    const rows = slots.map((slot) => {
+      const row = element('tr')
+      cell(row, slot.day)
+      cell(row, slot.time)
+      cell(row, slot.subject)
+      cell(row, slot.teacher)
+      const locate = (draft) => {
+        const target = draft.grades.find((item) => item.id === grade.id)
+        const index = (target?.schedule || []).findIndex((entry) => sameSlot(entry, slot))
+        if (index < 0) throw new Error('تغيّر الجدول من جهة أخرى. حدّث الصفحة.')
+        return { target, index }
+      }
+      actionCell(row, [
+        button('تعديل', async () => openForm({
+          title: 'تعديل الحصة',
+          fields: slotFields(grade, slot),
+          onSubmit: (values) => changeCatalog((draft) => {
+            const { target, index } = locate(draft)
+            target.schedule[index] = slotFromValues(values, slot)
+          }, 'تم تعديل الحصة.'),
+        })),
+        button('حذف', async () => openConfirm({
+          title: 'حذف الحصة',
+          message: `حذف حصة ${slot.subject} يوم ${slot.day}؟`,
+          confirmLabel: 'حذف الحصة',
+          danger: true,
+          onConfirm: () => changeCatalog((draft) => {
+            const { target, index } = locate(draft)
+            target.schedule.splice(index, 1)
+          }, 'تم حذف الحصة.'),
+        }), 'danger'),
+      ])
+      return row
+    })
+    view.append(table(['اليوم', 'الوقت', 'المادة', 'الأستاذ', 'إجراءات'], rows))
+  }
+
+  // ---------- الأخبار ----------
+  function newsFields(item = {}) {
+    return [
+      { name: 'title', label: 'العنوان', value: item.title, required: true, maxLength: 150 },
+      { name: 'summary', label: 'النص', value: item.summary ?? item.description, multiline: true, required: true, maxLength: 1000 },
+      { name: 'link', label: 'رابط (اختياري، يبدأ بـ https://)', type: 'url', value: item.link, maxLength: 500 },
+    ]
+  }
+
+  function cleanNews(values) {
+    const link = values.link.trim()
+    if (link && !/^https?:\/\//i.test(link)) throw new Error('الرابط يجب أن يبدأ بـ http:// أو https://')
+    return { title: values.title.trim(), summary: values.summary.trim(), link }
+  }
+
+  function renderNewsSection() {
+    const news = currentData.catalog.news || []
+    view.append(sectionHeading('أخبار المركز', primaryButton('＋ إضافة خبر', () => openForm({
+      title: 'إضافة خبر',
+      fields: newsFields(),
+      submitLabel: 'نشر',
+      onSubmit: (values) => changeCatalog((draft) => {
+        draft.news = [{ id: `n${Date.now().toString(36)}`, ...cleanNews(values) }, ...(draft.news || [])]
+      }, 'تم نشر الخبر.'),
+    }))))
+    const rows = news.map((item) => {
+      const row = element('tr')
+      cell(row, item.title)
+      cell(row, item.summary ?? item.description)
+      cell(row, item.link)
+      actionCell(row, [
+        button('تعديل', async () => openForm({
+          title: 'تعديل الخبر',
+          fields: newsFields(item),
+          onSubmit: (values) => changeCatalog((draft) => {
+            const target = (draft.news || []).find((entry) => entry.id === item.id)
+            if (!target) throw new Error('الخبر لم يعد موجوداً. حدّث الصفحة.')
+            Object.assign(target, cleanNews(values))
+            delete target.description
+          }, 'تم تعديل الخبر.'),
+        })),
+        button('حذف', async () => openConfirm({
+          title: 'حذف الخبر',
+          message: `سيُحذف الخبر «${item.title}» من التطبيق.`,
+          confirmLabel: 'حذف الخبر',
+          danger: true,
+          onConfirm: () => changeCatalog((draft) => {
+            draft.news = (draft.news || []).filter((entry) => entry.id !== item.id)
+          }, 'تم حذف الخبر.'),
+        }), 'danger'),
+      ])
+      return row
+    })
+    view.append(table(['العنوان', 'النص', 'الرابط', 'إجراءات'], rows))
+  }
+
+  // ---------- النصائح ----------
+  function normalizeTip(tip) {
+    return typeof tip === 'string' ? { text: tip } : { ...(tip.title ? { title: tip.title } : {}), text: tip.text ?? tip.message ?? '' }
+  }
+
+  function tipFields(tip = {}) {
+    return [
+      { name: 'title', label: 'العنوان (اختياري)', value: tip.title, maxLength: 100 },
+      { name: 'text', label: 'نص النصيحة', value: tip.text, multiline: true, required: true, maxLength: 1000 },
+    ]
+  }
+
+  function tipFromValues(values) {
+    const title = values.title.trim()
+    return { ...(title ? { title } : {}), text: values.text.trim() }
+  }
+
+  function renderTipsSection() {
+    const tips = (currentData.catalog.settings?.studyTips || []).map(normalizeTip)
+    view.append(sectionHeading('النصائح الإرشادية', primaryButton('＋ إضافة نصيحة', () => openForm({
+      title: 'إضافة نصيحة',
+      fields: tipFields(),
+      submitLabel: 'إضافة',
+      onSubmit: (values) => changeCatalog((draft) => {
+        draft.settings.studyTips = [...(draft.settings.studyTips || []).map(normalizeTip), tipFromValues(values)]
+      }, 'تمت إضافة النصيحة.'),
+    }))))
+    const rows = tips.map((tip) => {
+      const row = element('tr')
+      cell(row, tip.title)
+      cell(row, tip.text)
+      const locate = (draft) => {
+        const list = (draft.settings.studyTips || []).map(normalizeTip)
+        const index = list.findIndex((entry) => entry.text === tip.text && (entry.title || '') === (tip.title || ''))
+        if (index < 0) throw new Error('تغيّرت النصائح من جهة أخرى. حدّث الصفحة.')
+        return { list, index }
+      }
+      actionCell(row, [
+        button('تعديل', async () => openForm({
+          title: 'تعديل النصيحة',
+          fields: tipFields(tip),
+          onSubmit: (values) => changeCatalog((draft) => {
+            const { list, index } = locate(draft)
+            list[index] = tipFromValues(values)
+            draft.settings.studyTips = list
+          }, 'تم تعديل النصيحة.'),
+        })),
+        button('حذف', async () => openConfirm({
+          title: 'حذف النصيحة',
+          message: 'ستُحذف هذه النصيحة من التطبيق.',
+          confirmLabel: 'حذف النصيحة',
+          danger: true,
+          onConfirm: () => changeCatalog((draft) => {
+            const { list, index } = locate(draft)
+            list.splice(index, 1)
+            draft.settings.studyTips = list
+          }, 'تم حذف النصيحة.'),
+        }), 'danger'),
+      ])
+      return row
+    })
+    view.append(table(['العنوان', 'النصيحة', 'إجراءات'], rows))
+  }
+
+  // ---------- بيانات المركز ----------
+  function renderSettingsSection() {
+    const settings = currentData.catalog.settings || {}
+    const count = (name) => ({ name, type: 'number', min: 0, required: true })
+    const groups = [
+      {
+        title: 'الواجهة الرئيسية',
+        fields: [
+          { name: 'centerName', label: 'اسم المركز', maxLength: 100 },
+          { name: 'tagline', label: 'الشعار النصي', maxLength: 200 },
+          { name: 'homeTitle', label: 'عنوان الصفحة الرئيسية', maxLength: 200 },
+          { name: 'homeSubtitle', label: 'النص تحت العنوان', multiline: true, maxLength: 500 },
+        ],
+      },
+      {
+        title: 'التواصل',
+        fields: [
+          { name: 'contactText', label: 'عبارة «تحتاج مساعدة؟»', maxLength: 200 },
+          { name: 'contactPhone', label: 'رقم الهاتف', maxLength: 40 },
+          { name: 'contactTelegram', label: 'رابط أو معرّف تيليغرام', maxLength: 200 },
+        ],
+      },
+      {
+        title: 'التسجيل',
+        fields: [{
+          name: 'registrationOpen',
+          label: 'استقبال طلبات تسجيل جديدة',
+          choices: [{ value: 'true', label: 'مفتوح' }, { value: 'false', label: 'مغلق' }],
+          boolean: true,
+        }],
+      },
+      {
+        title: 'الستريك (التحدّي)',
+        fields: [
+          { ...count('streakAttendanceTargetDays'), label: 'أيام الحضور المطلوبة' },
+          { ...count('streakStudyTargetCount'), label: 'عدد مرات المذاكرة المطلوبة' },
+          { ...count('streakRewardSYP'), label: 'مكافأة الستريك (ل.س)' },
+        ],
+      },
+    ]
+    for (const group of groups) {
+      const card = element('section', undefined, 'content-card')
+      const withValues = group.fields.map((field) => ({
+        ...field,
+        value: field.boolean ? String(settings[field.name] !== false) : settings[field.name],
+      }))
+      card.append(sectionHeading(group.title, button('تعديل', async () => openForm({
+        title: `تعديل: ${group.title}`,
+        fields: withValues,
+        onSubmit: (values) => changeCatalog((draft) => {
+          for (const field of group.fields) {
+            const raw = values[field.name]
+            if (field.boolean) draft.settings[field.name] = raw === 'true'
+            else if (field.type === 'number') {
+              if (!Number.isInteger(Number(raw)) || Number(raw) < 0) throw new Error(`قيمة «${field.label}» غير صالحة.`)
+              draft.settings[field.name] = Number(raw)
+            } else draft.settings[field.name] = raw.trim()
+          }
+        }, 'تم حفظ الإعدادات.'),
+      }))))
+      for (const field of withValues) {
+        const shown = field.boolean
+          ? (field.value === 'true' ? 'مفتوح' : 'مغلق')
+          : field.value
+        card.append(element('p', `${field.label}: ${shown || '—'}`))
+      }
+      view.append(card)
+    }
+  }
+
+  // ---------- متقدم: محرر JSON الأصلي ----------
+  function renderCatalogJson() {
     const form = element('form')
     const label = element('label', 'بيانات الكتالوج بصيغة JSON')
     label.htmlFor = 'catalog-json'
@@ -1298,7 +1885,7 @@
       marks: 'إدخال العلامات',
       attendance: 'تسجيل الحضور',
       rewards: 'المكافآت والرصيد',
-      catalog: 'كتالوج المركز',
+      catalog: 'محتوى التطبيق',
     }[activeView]
     const heading = element('div', undefined, 'view-heading')
     heading.append(element('h2', title))

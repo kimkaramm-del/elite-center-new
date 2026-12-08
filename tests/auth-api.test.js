@@ -293,6 +293,27 @@ test('teachers can manage guidance and schedule without editing the wider catalo
   )).json()
   assert.deepEqual(emptyContent.studyTips, [])
   assert.deepEqual(emptyContent.schedule, [])
+
+  await stopApiServer()
+  writeStoredData('teacherProfiles', { teachers: {} })
+  writeStoredData('studentSessions', { sessions: [] })
+  writeStoredData('catalog', {
+    grades: [{ id: 1, title: 'الصف التجريبي', subjects: [{ id: 'math', name: 'رياضيات' }] }],
+    news: [],
+    digitalCourses: [],
+    settings: { registrationOpen: true },
+  })
+  writeStoredData('community', {
+    posts: [],
+    announcements: [],
+    notifications: [],
+    reports: [],
+    bookmarks: [],
+    imports: [],
+    marks: [],
+  })
+  startApiServer()
+  await waitForApiServer()
 })
 
 test('protects request status, supports safe profile edits, and revokes student sessions on logout', async () => {

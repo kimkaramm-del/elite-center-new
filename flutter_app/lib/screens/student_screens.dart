@@ -8,6 +8,7 @@ import '../data/firebase_messaging_service.dart';
 import '../data/notification_permission.dart';
 import '../theme.dart';
 import '../widgets/education_widgets.dart' as education;
+import '../widgets/responsive_layout.dart';
 import 'auth_screens.dart';
 
 class FeedScreen extends StatefulWidget {
@@ -1115,6 +1116,10 @@ class _AccountScreenState extends State<AccountScreen> {
       future: _profile,
       builder: (context, snapshot) {
         final profile = snapshot.data ?? student;
+        final textScale = MediaQuery.textScalerOf(
+          context,
+        ).scale(1).clamp(1.0, 1.6);
+        final gridWidth = MediaQuery.sizeOf(context).width - 40;
         final isTeacher =
             profile['role'] == 'teacher' || profile['isTeacher'] == true;
         final subjects = (profile['subjects'] as List? ?? const [])
@@ -1153,10 +1158,10 @@ class _AccountScreenState extends State<AccountScreen> {
               ),
               const SizedBox(height: 10),
               GridView.count(
-                crossAxisCount: 2,
+                crossAxisCount: responsiveGridColumnCount(gridWidth, textScale),
                 mainAxisSpacing: 8,
                 crossAxisSpacing: 8,
-                childAspectRatio: 1.12,
+                childAspectRatio: 1.12 / textScale,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
@@ -1237,10 +1242,10 @@ class _AccountScreenState extends State<AccountScreen> {
               ),
               const SizedBox(height: 10),
               GridView.count(
-                crossAxisCount: 2,
+                crossAxisCount: responsiveGridColumnCount(gridWidth, textScale),
                 mainAxisSpacing: 8,
                 crossAxisSpacing: 8,
-                childAspectRatio: 1.12,
+                childAspectRatio: 1.12 / textScale,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
@@ -1249,8 +1254,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     title: 'جدول الحصص',
                     subtitle: 'إضافة وتعديل وحذف الحصص',
                     gridStyle: true,
-                    onTap: () =>
-                        _openSection(context, StudentSection.schedule),
+                    onTap: () => _openSection(context, StudentSection.schedule),
                   ),
                   _AccountLink(
                     icon: Icons.tips_and_updates_outlined,
@@ -1555,7 +1559,7 @@ class _AccountLink extends StatelessWidget {
                     ),
                     child: Badge(
                       isLabelVisible: unreadCount > 0,
-                      smallSize: 8,
+                      label: Text('$unreadCount'),
                       backgroundColor: EliteColors.red,
                       child: Icon(icon, size: 30, color: EliteColors.wine),
                     ),
@@ -1602,7 +1606,7 @@ class _AccountLink extends StatelessWidget {
             ),
             child: Badge(
               isLabelVisible: unreadCount > 0,
-              smallSize: 8,
+              label: Text('$unreadCount'),
               backgroundColor: EliteColors.red,
               child: Icon(icon, size: 24, color: EliteColors.wine),
             ),
@@ -1685,7 +1689,7 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
 
   Future<List<JsonMap>> _loadAndMarkSectionRead() async {
     final items = await _load();
-    if (isTeacher) return items;
+    if (widget.isTeacher) return items;
     try {
       await EliteApi.instance.markNotificationSectionRead(_notificationType);
       await widget.onUnreadChanged?.call();
@@ -1762,13 +1766,16 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
   }
 
   Future<void> _addOrEditTeacherEntry({int? index}) async {
-    if (!isTeacher ||
-        ![StudentSection.schedule, StudentSection.tips].contains(
-          widget.section,
-        )) {
+    if (!widget.isTeacher ||
+        ![
+          StudentSection.schedule,
+          StudentSection.tips,
+        ].contains(widget.section)) {
       return;
     }
-    final current = index == null ? null : await _items.then((items) => items[index]);
+    final current = index == null
+        ? null
+        : await _items.then((items) => items[index]);
     final edited = widget.section == StudentSection.schedule
         ? await _editTeacherSchedule(current)
         : await _editTeacherTip(current);
@@ -1789,10 +1796,7 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
       text: current?['title'] as String? ?? '',
     );
     final textController = TextEditingController(
-      text:
-          current?['text'] as String? ??
-          current?['message'] as String? ??
-          '',
+      text: current?['text'] as String? ?? current?['message'] as String? ?? '',
     );
     try {
       return await showDialog<JsonMap>(
@@ -1845,12 +1849,9 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
   Future<JsonMap?> _editTeacherSchedule(JsonMap? current) async {
     final catalog = await EliteApi.instance.catalog();
     if (!mounted) return null;
-    final grades = asJsonList(catalog['grades'])
-        .where(
-          (grade) =>
-              grade['id'] is int && grade['title'] is String,
-        )
-        .toList();
+    final grades = asJsonList(
+      catalog['grades'],
+    ).where((grade) => grade['id'] is int && grade['title'] is String).toList();
     if (grades.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('لا توجد صفوف لإضافة حصة إليها.')),
@@ -1997,9 +1998,7 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
               .toList(),
         );
       } else {
-        await EliteApi.instance.updateTeacherLearningContent(
-          studyTips: items,
-        );
+        await EliteApi.instance.updateTeacherLearningContent(studyTips: items);
       }
       if (!mounted) return;
       await _reload();
@@ -2022,10 +2021,12 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: Text(_title),
-      actions: isTeacher &&
-              [StudentSection.schedule, StudentSection.tips].contains(
-                widget.section,
-              )
+      actions:
+          widget.isTeacher &&
+              [
+                StudentSection.schedule,
+                StudentSection.tips,
+              ].contains(widget.section)
           ? [
               IconButton(
                 tooltip: 'إضافة عنصر',
@@ -2531,7 +2532,7 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
                 item['teacher'] as String? ?? '',
               ].where((value) => value.trim().isNotEmpty).join(' • '),
             ),
-            trailing: isTeacher ? _teacherEntryActions(index) : null,
+            trailing: widget.isTeacher ? _teacherEntryActions(index) : null,
           ),
         );
       case StudentSection.tips:
@@ -2550,7 +2551,7 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
                   item['message'] as String? ??
                   'تابع نصائح المعهد لتحسين أدائك.',
             ),
-            trailing: isTeacher ? _teacherEntryActions(index) : null,
+            trailing: widget.isTeacher ? _teacherEntryActions(index) : null,
           ),
         );
       case StudentSection.streak:
@@ -2763,9 +2764,7 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
                             item['notificationId'] as String,
                           );
                           if (mounted) {
-                            setState(
-                              () => _items = _loadAndMarkSectionRead(),
-                            );
+                            setState(() => _items = _loadAndMarkSectionRead());
                           }
                           await widget.onUnreadChanged?.call();
                         } on ApiException catch (error) {

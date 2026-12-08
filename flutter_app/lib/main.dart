@@ -331,7 +331,9 @@ class _HomeShellState extends State<_HomeShell> with WidgetsBindingObserver {
         _unreadByType = unreadByType;
       });
     } on ApiException catch (error) {
-      debugPrint('Unread notifications could not be refreshed: ${error.message}');
+      debugPrint(
+        'Unread notifications could not be refreshed: ${error.message}',
+      );
     }
   }
 

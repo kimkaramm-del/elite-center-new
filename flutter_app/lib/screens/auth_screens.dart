@@ -114,10 +114,14 @@ class _LoginScreenState extends State<LoginScreen> {
               _error = 'تعذر فتح تسجيل Google: ${error.message ?? error.code}',
         );
       }
-    } on StateError catch (error) {
-      if (mounted) setState(() => _error = error.message.toString());
-    } on Exception catch (error) {
-      if (mounted) setState(() => _error = 'تعذر تسجيل الدخول: $error');
+    } on StateError {
+      if (mounted) {
+        setState(() => _error = 'تعذر إكمال تسجيل الدخول. حاول مرة أخرى.');
+      }
+    } on Exception {
+      if (mounted) {
+        setState(() => _error = 'تعذر تسجيل الدخول حالياً. حاول مرة أخرى.');
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

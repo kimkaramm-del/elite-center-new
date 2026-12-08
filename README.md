@@ -19,6 +19,8 @@ npm start
 
 واجهة الإدارة مستقلة في `admin-panel/` وتُنشر كـ Render Static Site باسم `elite-center-admin`، منفصلة عن Flutter وAPI. أمر البناء هو `node build.mjs` ومجلد النشر `dist/`. اضبط `API_BASE_URL` كمتغير غير سري في خدمة اللوحة؛ يُضمّن عنوان API العام فقط في `runtime-config.js`.
 
+للبناء المحلي المعزول استخدم `npm run admin:build:local`؛ يحدد `APP_ENV=staging` وواجهة API المحلية صراحةً. يرفض البناء توجيه نسخة staging إلى API الإنتاج.
+
 يجب أن يتضمن `CORS_ORIGINS` في خدمة API عنوان اللوحة عبر HTTPS. تسجيل الدخول يستخدم `ADMIN_ACCESS_CODE` الموجود في أسرار API فقط، ثم جلسة Cookie من نوع HttpOnly مع CSRF token header؛ لا تحفظ الواجهة رمز الدخول. لا تضع `ADMIN_ACCESS_CODE` أو `FIREBASE_SERVICE_ACCOUNT_JSON` في خدمة Static Site أو ملفاتها.
 
 ## تطبيق الهاتف (Flutter)
@@ -28,10 +30,12 @@ npm start
 ```sh
 cd flutter_app
 flutter pub get
-flutter run --dart-define-from-file=firebase-options.json
+flutter run --flavor production --dart-define-from-file=firebase-options.json
 ```
 
 يقرأ التطبيق عنوان API وإعداد Firebase من `/config.json` على `https://elite-center-backend.onrender.com` افتراضياً. لاختبار API محلي، حدّث `REMOTE_CONFIG_URL` وإعداد `apiBaseUrl` المحليين بما يناسب المحاكي أو الجهاز.
+
+لبناء نسخة Android محلية منفصلة بمعرّف `com.elitecenter.svs.staging` شغّل `npm run android:build:staging:local`. يتطلب البناء عنوان `REMOTE_CONFIG_URL` محلياً صريحاً، ولا يستخدم إعداد Firebase Android الإنتاجي. عامل `/config.json` المحلي في Worker يعيد إعداداً اصطناعياً بلا قيم Firebase؛ اختبارات تسجيل الدخول الفعلية تحتاج موارد staging معتمدة ومنفصلة.
 
 لبناء APK إصدار Release أصغر حجماً ومقسّم حسب معمارية الجهاز من جذر المشروع:
 
@@ -39,7 +43,7 @@ flutter run --dart-define-from-file=firebase-options.json
 npm run android:build
 ```
 
-يتطلب الأمر إعداد `flutter_app/firebase-options.json` بالقيم الحقيقية كما في قسم Firebase أدناه. ينتج ثلاثة ملفات في `flutter_app/build/app/outputs/flutter-apk/`: اختر `app-arm64-v8a-release.apk` لمعظم الهواتف الحديثة، أو الملف المطابق لمعمارية جهازك. ولإنشاء APK Debug للتطوير استخدم `npm run android:build:debug`. إعداد توقيع Release الحالي يستخدم مفتاح Debug، لذلك الناتج للاختبار والتثبيت المباشر وليس للنشر على Google Play.
+يتطلب الأمر إعداد `flutter_app/firebase-options.json` بالقيم الحقيقية كما في قسم Firebase أدناه. ينتج ثلاثة ملفات في `flutter_app/build/app/outputs/flutter-apk/`: اختر `app-production-arm64-v8a-release.apk` لمعظم الهواتف الحديثة، أو الملف المطابق لمعمارية جهازك. ولإنشاء APK Debug للتطوير استخدم `npm run android:build:debug`. إعداد توقيع Release الحالي يستخدم مفتاح Debug، لذلك الناتج للاختبار والتثبيت المباشر وليس للنشر على Google Play.
 
 ### إعداد Firebase
 
@@ -77,3 +81,4 @@ npm run lint
 cd flutter_app
 flutter test
 ```
+# elite-center-new

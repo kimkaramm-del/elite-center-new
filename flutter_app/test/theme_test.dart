@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:elite_center/theme.dart';
+import 'package:elite_center/widgets/responsive_layout.dart';
 
 void main() {
   test('light theme uses beige and burgundy brand colors', () {
@@ -40,5 +41,12 @@ void main() {
       tester.widget<Icon>(find.byIcon(Icons.circle)).color,
       const Color(0xFFC9AD83),
     );
+  });
+
+  test('responsive grid columns adapt to width and text scale', () {
+    expect(responsiveGridColumnCount(335, 1), 2);
+    expect(responsiveGridColumnCount(335, 1.6), 1);
+    expect(responsiveGridColumnCount(720, 1), 3);
+    expect(responsiveGridColumnCount(1400, 1), 6);
   });
 }

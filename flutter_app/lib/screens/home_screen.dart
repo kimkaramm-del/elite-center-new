@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/api_client.dart';
 import '../theme.dart';
 import '../widgets/education_widgets.dart' as education;
+import '../widgets/responsive_layout.dart';
 import 'auth_screens.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -195,7 +196,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
+                  crossAxisCount: responsiveGridColumnCount(
+                    MediaQuery.sizeOf(context).width - 40,
+                    textScale,
+                  ),
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
                   childAspectRatio: 1 / textScale,

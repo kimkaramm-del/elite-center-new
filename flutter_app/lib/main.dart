@@ -126,6 +126,7 @@ class _EliteCenterAppState extends State<EliteCenterApp> {
 
   Future<void> _logout() async {
     final installationId =
+        await FirebaseMessagingService.readInstallationId() ??
         await FirebaseMessagingService.currentInstallationIdIfAuthorized();
     await EliteApi.instance.logout(firebaseInstallationId: installationId);
     await GoogleAuthService.signOut();

@@ -13,6 +13,8 @@ dist-ssr
 *.local
 .env*
 !.env.example
+.superpowers/
+server/*.json.bak
 server/requests.json
 server/subscriptions.json
 server/digital-courses.json
@@ -25,6 +27,12 @@ server/student-sessions.json
 server/student-photos/
 *.sqlite*
 flutter_app/firebase-options.json
+flutter_app/android/local.properties
+flutter_app/android/key.properties
+*.jks
+flutter_app/.widget_preview/
+flutter_app/.idea/
+worker/.wrangler/
 .firebase/
 *-firebase-adminsdk-*.json
 

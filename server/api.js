@@ -1,13 +1,18 @@
 import { createServer } from 'node:http'
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { createCommunityStore } from './community-store.js'
 import { inspectMarksWorkbook } from './marks-import.js'
 import { initializeRuntimeData, migrateLegacyData } from './runtime-data.js'
 import { createSqliteStore } from './sqlite-store.js'
+import {
+  createWorkerBridge,
+  hashAccessCode,
+  matchesAccessCode,
+  parseWorkerBridgeKeys,
+} from './worker-bridge.js'
 import { createAdminApi } from './admin-api.js'
 import { FirebaseConfigurationError, FirebaseIdentityError, verifyGoogleIdentityToken } from './firebase-auth.js'
 import { sendFirebasePush } from './firebase-messaging.js'
@@ -20,6 +25,7 @@ const dataDirectory = resolve(process.env.ELITE_DATA_DIR ?? serverDirectory)
 const dataStore = createSqliteStore(resolve(dataDirectory, 'elite-center.sqlite'))
 const communityStore = createCommunityStore(dataStore)
 const studentPhotosPath = resolve(dataDirectory, 'student-photos')
+let workerBridge
 const registrationRateLimits = new Map()
 const codeVerificationRateLimits = new Map()
 const googleAuthRateLimits = new Map()
@@ -28,10 +34,47 @@ const studentAccessSessions = new Map()
 let studentSessionsWriteQueue = Promise.resolve()
 const registrationRateWindowMs = 15 * 60 * 1000
 const rewardMutationWindowMs = 10 * 60 * 1000
+const rateLimitMapMaximumEntries = 10_000
+
+function trustedClientAddress(request) {
+  if (process.env.TRUST_PROXY === 'true') {
+    const forwarded = request.headers['x-forwarded-for']
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+      return forwarded.split(',')[0].trim()
+    }
+  }
+  return request.socket.remoteAddress ?? 'unknown'
+}
+
+function pruneRateLimitMap(map, windowMs, now = Date.now()) {
+  for (const [key, timestamps] of map) {
+    const recent = Array.isArray(timestamps)
+      ? timestamps.filter((timestamp) => now - timestamp < windowMs)
+      : []
+    if (recent.length) map.set(key, recent)
+    else map.delete(key)
+  }
+  if (map.size > rateLimitMapMaximumEntries) {
+    const excess = map.size - rateLimitMapMaximumEntries
+    const keys = map.keys()
+    for (let index = 0; index < excess; index += 1) {
+      const entry = keys.next()
+      if (entry.done) break
+      map.delete(entry.value)
+    }
+  }
+}
+
+const rateLimitCleanup = setInterval(() => {
+  const now = Date.now()
+  pruneRateLimitMap(registrationRateLimits, registrationRateWindowMs, now)
+  pruneRateLimitMap(codeVerificationRateLimits, registrationRateWindowMs, now)
+  pruneRateLimitMap(googleAuthRateLimits, registrationRateWindowMs, now)
+  pruneRateLimitMap(rewardMutationRateLimits, rewardMutationWindowMs, now)
+}, 60_000)
+rateLimitCleanup.unref()
 const studentSessionDurationMs = 6 * 60 * 60 * 1000
 const maximumStudentPhotoBytes = 1_500_000
-const accessCodeHashBytes = 64
-const deriveAccessCodeHash = promisify(scrypt)
 const flutterAppOrigins = new Set(['https://localhost'])
 
 async function loadLocalEnvironment() {
@@ -46,6 +89,21 @@ async function loadLocalEnvironment() {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
+}
+
+async function readRawBody(request, maximumBytes) {
+  const contentLength = Number(request.headers['content-length'] ?? 0)
+  if (Number.isFinite(contentLength) && contentLength > maximumBytes) {
+    throw new RangeError('Request body exceeds the allowed size.')
+  }
+  const chunks = []
+  let byteLength = 0
+  for await (const chunk of request) {
+    byteLength += chunk.length
+    if (byteLength > maximumBytes) throw new RangeError('Request body exceeds the allowed size.')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
 }
 
 async function readCatalog() {
@@ -108,26 +166,12 @@ async function readStaffAccounts() {
   return { accounts: Array.isArray(payload.accounts) ? payload.accounts : [] }
 }
 
-async function hashAccessCode(code) {
-  const salt = randomBytes(16)
-  const hash = await deriveAccessCodeHash(String(code).trim().toUpperCase(), salt, accessCodeHashBytes)
-  return { codeSalt: salt.toString('hex'), codeHash: hash.toString('hex') }
-}
-
-async function matchesAccessCode(code, subscription) {
-  if (!/^[a-f0-9]{32}$/.test(subscription.codeSalt ?? '') ||
-      !/^[a-f0-9]{128}$/.test(subscription.codeHash ?? '')) return false
-  const expectedHash = Buffer.from(subscription.codeHash, 'hex')
-  const actualHash = await deriveAccessCodeHash(String(code).trim().toUpperCase(), Buffer.from(subscription.codeSalt, 'hex'), accessCodeHashBytes)
-  return timingSafeEqual(expectedHash, actualHash)
-}
-
 function generateAccessCode() {
   return `ELITE-${randomBytes(16).toString('hex').toUpperCase()}`
 }
 
 function googleAuthRateLimitExceeded(request) {
-  const clientAddress = request.socket.remoteAddress ?? 'unknown'
+  const clientAddress = trustedClientAddress(request)
   const now = Date.now()
   const recentAttempts = (googleAuthRateLimits.get(clientAddress) ?? [])
     .filter((timestamp) => now - timestamp < registrationRateWindowMs)
@@ -718,13 +762,13 @@ function calculateStudentPerformance(subscription, subscriptions, attendanceReco
 async function readJsonBody(request, maximumBytes = 12_000) {
   const contentLength = Number(request.headers['content-length'] ?? 0)
   if (Number.isFinite(contentLength) && contentLength > maximumBytes) {
-    throw new Error('حجم الطلب أكبر من المسموح.')
+    throw new RangeError('حجم الطلب أكبر من المسموح.')
   }
   const chunks = []
   let byteLength = 0
   for await (const chunk of request) {
     byteLength += chunk.length
-    if (byteLength > maximumBytes) throw new Error('حجم الطلب أكبر من المسموح.')
+    if (byteLength > maximumBytes) throw new RangeError('حجم الطلب أكبر من المسموح.')
     chunks.push(chunk)
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -961,6 +1005,29 @@ const adminApi = createAdminApi({
 
 const apiServer = createServer(async (request, response) => {
   const requestUrl = new URL(request.url, 'http://127.0.0.1')
+  if (requestUrl.pathname.startsWith('/__internal/worker-bridge/')) {
+    if (request.headers.origin || requestUrl.search) {
+      return jsonResponse(response, 404, { error: 'Route not found.' })
+    }
+    let body
+    try {
+      body = await readRawBody(request, 64_000)
+    } catch (error) {
+      return jsonResponse(response, error instanceof RangeError ? 413 : 400, {
+        error: error instanceof RangeError ? 'Request is too large.' : 'Request body is invalid.',
+      })
+    }
+    if (!workerBridge) {
+      return jsonResponse(response, 503, { error: 'Bridge is unavailable.' })
+    }
+    const result = await workerBridge.handle({
+      method: request.method,
+      path: requestUrl.pathname,
+      headers: request.headers,
+      body,
+    })
+    return jsonResponse(response, result.status, result.body)
+  }
   const origin = request.headers.origin
   const configuredOrigins = (process.env.CORS_ORIGINS ?? '').split(',').map((value) => value.trim()).filter(Boolean)
   const developmentOrigins = process.env.NODE_ENV === 'production'
@@ -2046,6 +2113,7 @@ const apiServer = createServer(async (request, response) => {
       }
       return jsonResponse(response, 200, {
         studentName: profile.displayName ?? subscription.studentName ?? 'طالب',
+        subscriptionId: subscription.id,
         email: subscription.email,
         phone: profile.contactPhone ?? subscription.phone ?? '',
         grade: subscription.grade ?? 'البكالوريا',
@@ -2074,7 +2142,7 @@ const apiServer = createServer(async (request, response) => {
           firebaseInstallationId = payload.firebaseInstallationId
         }
       } catch (error) {
-        if (error instanceof SyntaxError || error.message.includes('حجم الطلب')) {
+        if (error instanceof SyntaxError || error instanceof RangeError) {
           return jsonResponse(response, error instanceof SyntaxError ? 400 : 413, {
             error: error instanceof SyntaxError ? 'صيغة طلب تسجيل الخروج غير صحيحة.' : 'حجم الطلب أكبر من المسموح.',
           })
@@ -2096,7 +2164,7 @@ const apiServer = createServer(async (request, response) => {
   }
   if (request.method === 'POST' && requestUrl.pathname === '/api/verify-code') {
     try {
-      const clientAddress = request.socket.remoteAddress ?? 'unknown'
+      const clientAddress = trustedClientAddress(request)
       const now = Date.now()
       const recentAttempts = (codeVerificationRateLimits.get(clientAddress) ?? []).filter((timestamp) => now - timestamp < registrationRateWindowMs)
       if (recentAttempts.length >= 10) return jsonResponse(response, 429, { error: 'محاولات كثيرة. انتظر قليلاً ثم حاول مجدداً.' })
@@ -2126,13 +2194,15 @@ const apiServer = createServer(async (request, response) => {
         grade: match.grade ?? 'البكالوريا',
       })
     } catch (error) {
-      return jsonResponse(response, error instanceof SyntaxError ? 400 : 500, { error: error instanceof SyntaxError ? 'صيغة الطلب غير صحيحة.' : 'تعذر التحقق من الرمز.' })
+      return jsonResponse(response,
+        error instanceof SyntaxError ? 400 : error instanceof RangeError ? 413 : 500,
+        { error: error instanceof SyntaxError ? 'صيغة الطلب غير صحيحة.' : error instanceof RangeError ? 'حجم الطلب أكبر من المسموح.' : 'تعذر التحقق من الرمز.' })
     }
   }
   if (request.method === 'POST' && requestUrl.pathname === '/api/requests') {
     try {
       const now = Date.now()
-      const clientAddress = request.socket.remoteAddress ?? 'unknown'
+      const clientAddress = trustedClientAddress(request)
       const recentRequests = (registrationRateLimits.get(clientAddress) ?? []).filter((timestamp) => now - timestamp < registrationRateWindowMs)
       if (recentRequests.length >= 4) return jsonResponse(response, 429, { error: 'وصلت إلى الحد المؤقت للطلبات. حاول بعد قليل.' })
 
@@ -2212,7 +2282,8 @@ const apiServer = createServer(async (request, response) => {
       registrationRateLimits.set(clientAddress, recentRequests)
       return jsonResponse(response, 201, accountRequestResponse(accountRequest))
     } catch (error) {
-      const invalidRequest = error instanceof SyntaxError || error.message.includes('حجم الطلب')
+      const invalidRequest = error instanceof SyntaxError
+      const tooLargeRequest = error instanceof RangeError
       if (error instanceof FirebaseConfigurationError) {
         console.error('Firebase authentication is not configured:', error.message)
         return jsonResponse(response, 503, { error: 'تسجيل Google غير مهيأ على الخادم حالياً.' })
@@ -2220,7 +2291,9 @@ const apiServer = createServer(async (request, response) => {
       if (error instanceof FirebaseIdentityError) {
         return jsonResponse(response, 401, { error: 'تعذر التحقق من حساب Google. سجّل الدخول مجدداً.' })
       }
-      return jsonResponse(response, invalidRequest ? 400 : 500, { error: invalidRequest ? 'صيغة الطلب غير صحيحة.' : 'تعذر حفظ طلب التسجيل.' })
+      return jsonResponse(response, tooLargeRequest ? 413 : invalidRequest ? 400 : 500, {
+        error: tooLargeRequest ? 'حجم الطلب أكبر من المسموح.' : invalidRequest ? 'صيغة الطلب غير صحيحة.' : 'تعذر حفظ طلب التسجيل.',
+      })
     }
   }
   if (request.method === 'GET' && requestUrl.pathname === '/api/my-requests') {
@@ -2266,6 +2339,16 @@ const apiServer = createServer(async (request, response) => {
 
 async function main() {
   await loadLocalEnvironment()
+  workerBridge = createWorkerBridge({
+    keys: parseWorkerBridgeKeys(process.env.WORKER_BRIDGE_KEYS),
+    store: dataStore,
+    dependencies: {
+      verifyGoogleIdentityToken,
+      sendFirebasePush,
+      hashAccessCode,
+      matchesAccessCode,
+    },
+  })
   await initializeRuntimeData({
     dataDirectory,
     catalogSeedPath: resolve(projectDirectory, 'server', 'catalog.json'),

@@ -37,32 +37,76 @@ class RemoteAppConfig {
 }
 
 class RemoteConfigService {
-  RemoteConfigService._();
+  RemoteConfigService._({
+    required String expectedEnvironment,
+    required String bootstrapUrl,
+    http.Client? client,
+  }) : _expectedEnvironment = expectedEnvironment,
+       _bootstrapUrl = bootstrapUrl,
+       _client = client ?? http.Client();
 
-  static final RemoteConfigService instance = RemoteConfigService._();
-  static const _cacheKey = 'elite-center:remote-config:last-good';
-  static const _bootstrapUrl = String.fromEnvironment(
-    'REMOTE_CONFIG_URL',
-    defaultValue: 'https://elite-center-backend.onrender.com/config.json',
+  static const _productionEnvironment = 'production';
+  static const _stagingEnvironment = 'staging';
+  static const _productionApiHost = 'elite-center-backend.onrender.com';
+  static const _productionApiBaseUrl =
+      'https://elite-center-backend.onrender.com';
+  static const _productionBootstrapUrl =
+      'https://elite-center-backend.onrender.com/config.json';
+  static const _buildEnvironment = String.fromEnvironment(
+    'APP_ENV',
+    defaultValue: _productionEnvironment,
   );
+  static const _configuredBootstrapUrl = String.fromEnvironment(
+    'REMOTE_CONFIG_URL',
+  );
+  static final _resolvedBootstrapUrl = _configuredBootstrapUrl != ''
+      ? _configuredBootstrapUrl
+      : _buildEnvironment == _productionEnvironment
+      ? _productionBootstrapUrl
+      : '';
+  static final RemoteConfigService instance = RemoteConfigService._(
+    expectedEnvironment: _buildEnvironment,
+    bootstrapUrl: _resolvedBootstrapUrl,
+  );
+
+  @visibleForTesting
+  factory RemoteConfigService.forTesting({
+    required String expectedEnvironment,
+    String? bootstrapUrl,
+    http.Client? client,
+  }) => RemoteConfigService._(
+    expectedEnvironment: expectedEnvironment,
+    bootstrapUrl: bootstrapUrl ?? '',
+    client: client,
+  );
+
   static const _requestTimeout = Duration(seconds: 8);
   static const _minimumSupportedConfigVersion = 1;
+  static const _cacheKeyPrefix = 'elite-center:remote-config:last-good';
 
+  final String _expectedEnvironment;
+  final String _bootstrapUrl;
+  final http.Client _client;
   RemoteAppConfig? _current;
+  String get _cacheKey => _expectedEnvironment == _productionEnvironment
+      ? _cacheKeyPrefix
+      : '$_cacheKeyPrefix:$_expectedEnvironment';
   RemoteAppConfig get current => _current ?? _fallback;
 
-  RemoteAppConfig get _fallback => const RemoteAppConfig(
+  RemoteAppConfig get _fallback => RemoteAppConfig(
     configVersion: 1,
-    environment: 'production',
-    apiBaseUrl: 'https://elite-center-backend.onrender.com',
-    firebase: <String, dynamic>{},
-    google: <String, dynamic>{},
-    features: <String, dynamic>{
+    environment: _expectedEnvironment,
+    apiBaseUrl: _expectedEnvironment == _productionEnvironment
+        ? _productionApiBaseUrl
+        : '',
+    firebase: const <String, dynamic>{},
+    google: const <String, dynamic>{},
+    features: const <String, dynamic>{
       'studentLogin': true,
       'teacherLogin': true,
       'notifications': true,
     },
-    cachePolicy: <String, dynamic>{
+    cachePolicy: const <String, dynamic>{
       'ttlSeconds': 300,
       'maxStaleSeconds': 2592000,
     },
@@ -70,13 +114,13 @@ class RemoteConfigService {
   );
 
   Future<RemoteAppConfig> initialize({bool forceRefresh = false}) async {
+    _validateBuildTarget();
+    final bootstrapUri = _validatedBootstrapUri();
     final cached = await _readCache();
     if (cached != null) _current = cached;
     if (!forceRefresh && cached != null) {
       final age = DateTime.now().difference(
-        DateTime.fromMillisecondsSinceEpoch(
-          await _readCacheSavedAt(),
-        ),
+        DateTime.fromMillisecondsSinceEpoch(await _readCacheSavedAt()),
       );
       final ttl = Duration(
         seconds: (cached.cachePolicy['ttlSeconds'] as num? ?? 300).toInt(),
@@ -85,10 +129,8 @@ class RemoteConfigService {
     }
 
     try {
-      final response = await http
-          .get(Uri.parse(_bootstrapUrl), headers: const {
-            'accept': 'application/json',
-          })
+      final response = await _client
+          .get(bootstrapUri, headers: const {'accept': 'application/json'})
           .timeout(_requestTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw RemoteConfigException(
@@ -106,20 +148,19 @@ class RemoteConfigService {
       _current = parsed;
       return parsed;
     } on TimeoutException {
-      if (cached != null) return cached;
+      return _cachedOrFallback(cached, 'Remote config request timed out.');
     } on http.ClientException catch (error) {
       debugPrint('Remote config fetch failed: $error');
-      if (cached != null) return cached;
+      return _cachedOrFallback(cached, 'Remote config request failed.');
     } on FormatException catch (error) {
       debugPrint('Remote config JSON is malformed: $error');
-      if (cached != null) return cached;
+      return _cachedOrFallback(cached, 'Remote config JSON is malformed.');
     } on PlatformException catch (error) {
       debugPrint('Remote config cache is unavailable: $error');
     } on RemoteConfigException catch (error) {
       debugPrint('Remote config rejected: ${error.message}');
-      if (cached != null) return cached;
     }
-    return _fallback;
+    return _cachedOrFallback(cached, 'Remote config is unavailable.');
   }
 
   RemoteAppConfig _parseAndValidate(JsonMap json) {
@@ -129,17 +170,40 @@ class RemoteConfigService {
         'Unsupported remote configuration version.',
       );
     }
+    final environment = json['environment'];
+    if (environment != _expectedEnvironment) {
+      throw RemoteConfigException(
+        'Remote configuration environment does not match '
+        '$_expectedEnvironment.',
+      );
+    }
     final apiBaseUrl = json['apiBaseUrl'];
     if (apiBaseUrl is! String) {
       throw const RemoteConfigException('apiBaseUrl is missing.');
     }
     final uri = Uri.tryParse(apiBaseUrl);
-    if (uri == null || !uri.hasScheme || !uri.hasAuthority) {
+    if (uri == null ||
+        !uri.hasScheme ||
+        !uri.hasAuthority ||
+        !['http', 'https'].contains(uri.scheme) ||
+        uri.userInfo.isNotEmpty) {
       throw const RemoteConfigException('apiBaseUrl is invalid.');
     }
-    if (json['environment'] == 'production' && uri.scheme != 'https') {
+    final isLoopback = _isLoopback(uri.host);
+    if (uri.scheme != 'https' && !(uri.scheme == 'http' && isLoopback)) {
+      throw const RemoteConfigException(
+        'Non-loopback apiBaseUrl must use HTTPS.',
+      );
+    }
+    if (environment == _productionEnvironment && uri.scheme != 'https') {
       throw const RemoteConfigException(
         'Production apiBaseUrl must use HTTPS.',
+      );
+    }
+    if (environment != _productionEnvironment &&
+        uri.host == _productionApiHost) {
+      throw const RemoteConfigException(
+        'A non-production config cannot target the production API.',
       );
     }
     final firebase = json['firebase'];
@@ -165,7 +229,7 @@ class RemoteConfigService {
 
     return RemoteAppConfig(
       configVersion: version,
-      environment: json['environment'] as String? ?? 'production',
+      environment: environment as String,
       apiBaseUrl: apiBaseUrl,
       firebase: Map<String, dynamic>.from(firebase),
       google: Map<String, dynamic>.from(google),
@@ -191,7 +255,11 @@ class RemoteConfigService {
     } on FormatException catch (error) {
       debugPrint('Discarding malformed cached remote config: $error');
     } on RemoteConfigException catch (error) {
-      debugPrint('Discarding incompatible cached remote config: ${error.message}');
+      debugPrint(
+        'Discarding incompatible cached remote config: ${error.message}',
+      );
+    } on TypeError catch (error) {
+      debugPrint('Discarding invalid cached remote config: $error');
     } on PlatformException catch (error) {
       debugPrint('Unable to read remote config cache: $error');
     }
@@ -200,14 +268,15 @@ class RemoteConfigService {
 
   Future<int> _readCacheSavedAt() async {
     try {
-      final raw =
-          (await SharedPreferences.getInstance()).getString(_cacheKey);
+      final raw = (await SharedPreferences.getInstance()).getString(_cacheKey);
       final decoded = raw == null ? null : jsonDecode(raw);
       if (decoded is Map && decoded['savedAt'] is int) {
         return decoded['savedAt'] as int;
       }
-    } on Exception {
-      // The cache age check is best-effort.
+    } on FormatException catch (error) {
+      debugPrint('Unable to read remote config cache age: $error');
+    } on PlatformException catch (error) {
+      debugPrint('Unable to read remote config cache age: $error');
     }
     return 0;
   }
@@ -231,5 +300,56 @@ class RemoteConfigService {
     } on PlatformException catch (error) {
       debugPrint('Unable to persist remote config: $error');
     }
+  }
+
+  void _validateBuildTarget() {
+    if (![
+      _productionEnvironment,
+      _stagingEnvironment,
+      'development',
+    ].contains(_expectedEnvironment)) {
+      throw RemoteConfigException(
+        'Unsupported app environment: $_expectedEnvironment.',
+      );
+    }
+  }
+
+  Uri _validatedBootstrapUri() {
+    if (_bootstrapUrl.isEmpty) {
+      throw RemoteConfigException(
+        'REMOTE_CONFIG_URL is required for $_expectedEnvironment.',
+      );
+    }
+
+    final uri = Uri.tryParse(_bootstrapUrl);
+    if (uri == null ||
+        !uri.hasScheme ||
+        !uri.hasAuthority ||
+        !['http', 'https'].contains(uri.scheme) ||
+        uri.userInfo.isNotEmpty) {
+      throw const RemoteConfigException('REMOTE_CONFIG_URL is invalid.');
+    }
+    if (uri.scheme != 'https' &&
+        !(uri.scheme == 'http' && _isLoopback(uri.host))) {
+      throw const RemoteConfigException(
+        'Non-loopback REMOTE_CONFIG_URL must use HTTPS.',
+      );
+    }
+    if (_expectedEnvironment != _productionEnvironment &&
+        uri.host == _productionApiHost) {
+      throw const RemoteConfigException(
+        'A non-production build cannot fetch production config.',
+      );
+    }
+    return uri;
+  }
+
+  bool _isLoopback(String host) =>
+      ['localhost', '127.0.0.1', '::1'].contains(host);
+
+  RemoteAppConfig _cachedOrFallback(RemoteAppConfig? cached, String message) {
+    if (cached != null) return cached;
+    if (_expectedEnvironment == _productionEnvironment) return _fallback;
+    throw RemoteConfigException(message);
   }
 }

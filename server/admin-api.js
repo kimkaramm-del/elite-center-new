@@ -204,6 +204,39 @@ export function createAdminApi({
   const loginAttempts = new Map()
   const staffLoginAttempts = new Map()
   const previews = new Map()
+  const loginMapMaximumEntries = 10_000
+
+  function trustedClientAddress(request) {
+    if (process.env.TRUST_PROXY === 'true') {
+      const forwarded = request.headers['x-forwarded-for']
+      if (typeof forwarded === 'string' && forwarded.trim()) {
+        return forwarded.split(',')[0].trim()
+      }
+    }
+    return request.socket.remoteAddress ?? 'unknown'
+  }
+
+  function pruneLoginAttempts() {
+    const now = Date.now()
+    for (const map of [loginAttempts, staffLoginAttempts]) {
+      for (const [key, timestamps] of map) {
+        const recent = timestamps.filter((timestamp) => now - timestamp < adminLoginWindowMs)
+        if (recent.length) map.set(key, recent)
+        else map.delete(key)
+      }
+      if (map.size > loginMapMaximumEntries) {
+        const excess = map.size - loginMapMaximumEntries
+        const keys = map.keys()
+        for (let index = 0; index < excess; index += 1) {
+          const entry = keys.next()
+          if (entry.done) break
+          map.delete(entry.value)
+        }
+      }
+    }
+  }
+  const loginCleanup = setInterval(pruneLoginAttempts, 60_000)
+  loginCleanup.unref()
 
   function authenticated(request) {
     const token = getCookie(request)
@@ -388,7 +421,7 @@ export function createAdminApi({
 
     if (request.method === 'POST' && pathname === '/api/staff/login') {
       try {
-        const ip = request.socket.remoteAddress ?? 'unknown'
+        const ip = trustedClientAddress(request)
         const now = Date.now()
         const attempts = (staffLoginAttempts.get(ip) ?? []).filter((timestamp) => now - timestamp < adminLoginWindowMs)
         if (attempts.length >= maxAdminLoginAttempts) return jsonResponse(response, 429, { error: 'محاولات كثيرة. انتظر قليلاً ثم حاول مجدداً.' })
@@ -411,10 +444,11 @@ export function createAdminApi({
         staffSessions.set(tokenHash(token), { accountId: account.id, expiresAt: now + sessionDurationMs })
         return jsonResponse(response, 200, { sessionToken: token, staff: staffSummary(account) })
       } catch (error) {
-        const invalid = error instanceof SyntaxError || error.message.includes('حجم الطلب')
-        if (!invalid) console.error('Staff login failed:', error.message)
-        return jsonResponse(response, invalid ? 400 : 500, {
-          error: invalid ? 'صيغة الطلب غير صحيحة.' : 'تعذر تسجيل دخول الموظف.',
+        const invalid = error instanceof SyntaxError
+        const tooLarge = error instanceof RangeError
+        if (!invalid && !tooLarge) console.error('Staff login failed:', error.message)
+        return jsonResponse(response, tooLarge ? 413 : invalid ? 400 : 500, {
+          error: tooLarge ? 'حجم الطلب أكبر من المسموح.' : invalid ? 'صيغة الطلب غير صحيحة.' : 'تعذر تسجيل دخول الموظف.',
         })
       }
     }
@@ -437,7 +471,7 @@ export function createAdminApi({
       try {
         const configuredCode = process.env.ADMIN_ACCESS_CODE
         if (!configuredCode) return jsonResponse(response, 503, { error: 'رمز دخول الإدارة غير مضبوط على الخادم.' })
-        const ip = request.socket.remoteAddress ?? 'unknown'
+        const ip = trustedClientAddress(request)
         const now = Date.now()
         const attempts = (loginAttempts.get(ip) ?? []).filter((timestamp) => now - timestamp < adminLoginWindowMs)
         if (attempts.length >= maxAdminLoginAttempts) return jsonResponse(response, 429, { error: 'محاولات كثيرة. انتظر قليلاً ثم حاول مجدداً.' })
@@ -1486,10 +1520,11 @@ export function createAdminApi({
 
       return jsonResponse(response, 404, { error: 'المسار الإداري غير موجود.' })
     } catch (error) {
-      const invalid = error instanceof SyntaxError || error.message.includes('حجم الطلب')
-      if (!invalid) console.error('Admin API request failed:', error.message)
-      return jsonResponse(response, invalid ? 400 : 500, {
-        error: invalid ? 'صيغة الطلب أو حجمه غير صالح.' : error.message.match(/[\u0600-\u06FF]/) ? error.message : 'تعذر إتمام العملية الإدارية.',
+      const invalid = error instanceof SyntaxError
+      const tooLarge = error instanceof RangeError
+      if (!invalid && !tooLarge) console.error('Admin API request failed:', error.message)
+      return jsonResponse(response, tooLarge ? 413 : invalid ? 400 : 500, {
+        error: tooLarge ? 'حجم الطلب أكبر من المسموح.' : invalid ? 'صيغة الطلب أو حجمه غير صالح.' : error.message.match(/[\u0600-\u06FF]/) ? error.message : 'تعذر إتمام العملية الإدارية.',
       })
     }
   }

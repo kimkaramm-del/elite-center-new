@@ -36,4 +36,25 @@ void main() {
 
     expect(first, isNot(second));
   });
+
+  test('cache keys isolate environment and account switches', () {
+    final productionA = buildApiCacheKey(
+      '/api/news',
+      environment: 'production',
+      sessionToken: 'student-a',
+    );
+    final productionB = buildApiCacheKey(
+      '/api/news',
+      environment: 'production',
+      sessionToken: 'student-b',
+    );
+    final stagingA = buildApiCacheKey(
+      '/api/news',
+      environment: 'staging',
+      sessionToken: 'student-a',
+    );
+
+    expect(productionA, isNot(productionB));
+    expect(productionA, isNot(stagingA));
+  });
 }

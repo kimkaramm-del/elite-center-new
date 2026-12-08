@@ -4,6 +4,22 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+String buildApiCacheKey(
+  String path, {
+  required String environment,
+  String? sessionToken,
+}) {
+  final session = sessionToken == null || sessionToken.isEmpty
+      ? 'public'
+      : base64Url.encode(utf8.encode(sessionToken));
+  final normalizedEnvironment = environment.trim().isEmpty
+      ? 'unknown'
+      : environment.trim();
+  return '$_apiCacheKeyPrefix$normalizedEnvironment:$session:$path';
+}
+
+const _apiCacheKeyPrefix = 'elite-center:api-cache:';
+
 class CachedApiResponse {
   const CachedApiResponse({required this.payload, required this.savedAt});
 
@@ -19,7 +35,7 @@ class CachedApiResponse {
 class ApiCache {
   ApiCache._();
 
-  static const _keyPrefix = 'elite-center:api-cache:';
+  static const _keyPrefix = _apiCacheKeyPrefix;
   static const freshFor = Duration(minutes: 10);
   static const maxStaleFor = Duration(days: 30);
 
@@ -27,9 +43,10 @@ class ApiCache {
   static final Future<SharedPreferences> _preferences =
       SharedPreferences.getInstance();
 
-  Future<CachedApiResponse?> read(String path) async {
+  Future<CachedApiResponse?> read(String path, {String? cacheKey}) async {
+    final key = cacheKey ?? '$_keyPrefix$path';
     try {
-      final raw = (await _preferences).getString('$_keyPrefix$path');
+      final raw = (await _preferences).getString(key);
       if (raw == null) return null;
 
       final decoded = jsonDecode(raw);
@@ -45,11 +62,11 @@ class ApiCache {
       }
 
       debugPrint('Discarding invalid cached API response for $path.');
-      await _remove(path);
+      await _remove(key);
       return null;
     } on FormatException catch (error) {
       debugPrint('Discarding malformed cached API response for $path: $error');
-      await _remove(path);
+      await _remove(key);
       return null;
     } on PlatformException catch (error) {
       debugPrint('Unable to read cached API response for $path: $error');
@@ -60,11 +77,16 @@ class ApiCache {
     }
   }
 
-  Future<void> write(String path, Map<String, dynamic> payload) async {
+  Future<void> write(
+    String path,
+    Map<String, dynamic> payload, {
+    String? cacheKey,
+  }) async {
     try {
       final preferences = await _preferences;
+      final key = cacheKey ?? '$_keyPrefix$path';
       final stored = await preferences.setString(
-        '$_keyPrefix$path',
+        key,
         jsonEncode({
           'savedAt': DateTime.now().millisecondsSinceEpoch,
           'payload': payload,
@@ -97,13 +119,13 @@ class ApiCache {
     }
   }
 
-  Future<void> _remove(String path) async {
+  Future<void> _remove(String key) async {
     try {
-      await (await _preferences).remove('$_keyPrefix$path');
+      await (await _preferences).remove(key);
     } on PlatformException catch (error) {
-      debugPrint('Unable to remove invalid API cache for $path: $error');
+      debugPrint('Unable to remove invalid API cache for $key: $error');
     } on MissingPluginException catch (error) {
-      debugPrint('API cache storage is unavailable for $path: $error');
+      debugPrint('API cache storage is unavailable for $key: $error');
     }
   }
 }

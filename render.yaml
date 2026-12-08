@@ -7,7 +7,7 @@ services:
     staticPublishPath: ./dist
     envVars:
       - key: API_BASE_URL
-        value: https://elite-center-server.onrender.com
+        value: https://elite-center-backend.onrender.com
     headers:
       - path: /*
         name: X-Content-Type-Options
@@ -26,7 +26,7 @@ services:
         value: same-origin
       - path: /*
         name: Content-Security-Policy
-        value: default-src 'self'; connect-src 'self' https:; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+        value: default-src 'self'; connect-src 'self' https://elite-center-backend.onrender.com; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
   - type: web
     runtime: static
     name: elite-centre-remote-config
@@ -56,6 +56,8 @@ services:
       mountPath: /var/data
       sizeGB: 1
     envVars:
+      - key: NODE_VERSION
+        value: "24.12.0"
       - key: NODE_ENV
         value: production
       - key: API_PORT

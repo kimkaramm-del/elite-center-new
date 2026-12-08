@@ -71,7 +71,15 @@ class EliteApi {
       if (existing != null) return existing;
     }
 
-    final cached = cacheable ? await ApiCache.instance.read(path) : null;
+    final cacheKey = cacheable
+        ? buildApiCacheKey(
+            path,
+            environment: RemoteConfigService.instance.current.environment,
+            sessionToken: authenticated ? _token : null,
+          )
+        : null;
+    final cached =
+        cacheable ? await ApiCache.instance.read(path, cacheKey: cacheKey) : null;
     if (!forceRefresh && cached?.isFresh == true) return cached!.payload;
 
     final headers = <String, String>{
@@ -144,7 +152,9 @@ class EliteApi {
           statusCode: response.statusCode,
         );
       }
-      if (cacheable) await ApiCache.instance.write(path, payload);
+      if (cacheable) {
+        await ApiCache.instance.write(path, payload, cacheKey: cacheKey);
+      }
       return payload;
     }();
 

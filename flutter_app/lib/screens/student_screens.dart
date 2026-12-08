@@ -4,6 +4,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/services.dart';
 
 import '../data/api_client.dart';
+import '../data/community_feed_source.dart';
 import '../data/firebase_messaging_service.dart';
 import '../data/notification_permission.dart';
 import '../theme.dart';
@@ -12,10 +13,16 @@ import '../widgets/responsive_layout.dart';
 import 'auth_screens.dart';
 
 class FeedScreen extends StatefulWidget {
-  const FeedScreen({required this.student, required this.onLogin, super.key});
+  const FeedScreen({
+    required this.student,
+    required this.onLogin,
+    this.source,
+    super.key,
+  });
 
   final JsonMap? student;
   final VoidCallback onLogin;
+  final CommunityFeedSource? source;
 
   @override
   State<FeedScreen> createState() => _FeedScreenState();
@@ -29,6 +36,8 @@ class _FeedScreenState extends State<FeedScreen> {
   bool _isBusy = false;
   String? _error;
   final Set<String> _minePostIds = {};
+  int _identityGeneration = 0;
+  static const _defaultSource = EliteApiCommunityFeedSource();
 
   @override
   void initState() {
@@ -39,16 +48,32 @@ class _FeedScreenState extends State<FeedScreen> {
   @override
   void didUpdateWidget(covariant FeedScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.student == null && widget.student != null) {
-      _posts = [];
-      _nextCursor = null;
-      _load();
-    } else if (oldWidget.student != null && widget.student == null) {
-      _posts = [];
-      _nextCursor = null;
-      _error = null;
-      _isLoading = false;
+    if (_feedIdentity(oldWidget.student) == _feedIdentity(widget.student)) return;
+
+    _identityGeneration += 1;
+    _posts = [];
+    _nextCursor = null;
+    _minePostIds.clear();
+    _error = null;
+    _isBusy = false;
+    _isLoading = widget.student != null;
+    if (widget.student != null) _load();
+  }
+
+  String? _feedIdentity(JsonMap? student) {
+    if (student == null) return null;
+    final role = student['role'] is String ? student['role'] as String : 'student';
+    final subscriptionId = student['subscriptionId'];
+    if (subscriptionId is String && subscriptionId.trim().isNotEmpty) {
+      return '$role:subscription:${subscriptionId.trim()}';
     }
+    final email = student['email'];
+    if (email is String && email.trim().isNotEmpty) {
+      return '$role:email:${email.trim().toLowerCase()}';
+    }
+    final id = student['id'];
+    if (id is String && id.trim().isNotEmpty) return '$role:id:${id.trim()}';
+    return null;
   }
 
   @override
@@ -58,23 +83,25 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Future<void> _load({bool append = false}) async {
+    final generation = _identityGeneration;
+    final source = widget.source ?? _defaultSource;
     setState(() {
       _isLoading = true;
       _error = null;
     });
     try {
-      final result = await EliteApi.instance.communityPosts(
+      final result = await source.posts(
         cursor: append ? (_nextCursor ?? 0) : 0,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _identityGeneration) return;
       setState(() {
         final items = asJsonList(result['items']);
         _posts = append ? [..._posts, ...items] : items;
         _nextCursor = result['nextCursor'] as int?;
       });
       if (!append) {
-        final mine = await EliteApi.instance.myCommunityPosts();
-        if (!mounted) return;
+        final mine = await source.mine();
+        if (!mounted || generation != _identityGeneration) return;
         setState(() {
           _minePostIds
             ..clear()
@@ -86,9 +113,13 @@ class _FeedScreenState extends State<FeedScreen> {
         });
       }
     } on ApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted && generation == _identityGeneration) {
+        setState(() => _error = error.message);
+      }
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted && generation == _identityGeneration) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -117,6 +148,8 @@ class _FeedScreenState extends State<FeedScreen> {
   Future<void> _togglePost(String id, {required bool reaction}) async {
     final index = _posts.indexWhere((post) => post['id'] == id);
     if (index < 0) return;
+    final generation = _identityGeneration;
+    final source = widget.source ?? _defaultSource;
     final previous = _posts[index];
     final isLiked = previous['isLiked'] as bool? ?? false;
     final isSaved = previous['isSaved'] as bool? ?? false;
@@ -135,16 +168,20 @@ class _FeedScreenState extends State<FeedScreen> {
     });
     try {
       final result = reaction
-          ? await EliteApi.instance.reactToPost(id)
-          : await EliteApi.instance.bookmarkPost(id);
-      if (!mounted) return;
+          ? await source.react(id)
+          : await source.bookmark(id);
+      if (!mounted || generation != _identityGeneration) return;
+      final currentIndex = _posts.indexWhere((post) => post['id'] == id);
+      if (currentIndex < 0) return;
       setState(() {
-        _posts[index] = {..._posts[index], ...result};
+        _posts[currentIndex] = {..._posts[currentIndex], ...result};
       });
     } on ApiException catch (error) {
-      if (mounted) {
+      if (mounted && generation == _identityGeneration) {
+        final currentIndex = _posts.indexWhere((post) => post['id'] == id);
+        if (currentIndex < 0) return;
         setState(() {
-          _posts[index] = previous;
+          _posts[currentIndex] = previous;
           _error = error.message;
         });
       }

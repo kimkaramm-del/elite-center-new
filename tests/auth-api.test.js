@@ -433,6 +433,10 @@ test('protects request status, supports safe profile edits, and revokes student 
   const updatedSession = await updatedSessionResponse.json()
   assert.equal(updatedSession.studentName, detailsUpdatedProfile.name)
   assert.equal(updatedSession.phone, detailsUpdatedProfile.phone)
+  assert.equal(
+    updatedSession.subscriptionId,
+    readStoredData('subscriptions').codes.find((item) => item.email === email)?.id,
+  )
 
   const imageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
   const photoUpdateResponse = await fetch(`${baseUrl}/api/profile`, {
@@ -1015,4 +1019,22 @@ test('does not save a Google registration until the server verifies its Firebase
 
   assert.equal(response.status, 503)
   assert.equal(readStoredData('requests').length, requestsBefore.length)
+})
+
+test('distinguishes malformed JSON and oversized request bodies', async () => {
+  const malformed = await fetch(`${baseUrl}/api/staff/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{',
+  })
+  assert.equal(malformed.status, 400)
+
+  const oversized = await fetch(`${baseUrl}/api/staff/login`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ email: 'test@example.test', password: 'x'.repeat(3000) }),
+  })
+  assert.equal(oversized.status, 413)
 })

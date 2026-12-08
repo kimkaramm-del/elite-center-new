@@ -289,12 +289,18 @@ async function normalizeSource(stored, photoRoot) {
       item_json: stableStringify(item).trim(),
     })),
     news_reactions: Object.entries(objectValue(stored.newsReactions?.reactions))
-      .flatMap(([newsId, emails]) => arrayValue(emails).map((email) => ({
-        id: stableId('news-reaction', newsId, email),
-        news_id: requireString(newsId, 'News item ID'),
-        subscription_id: subscriptionsByEmail.get(normalizeEmail(email))?.id ??
-          stableId('news-reaction', newsId, email),
-      }))),
+      .flatMap(([newsId, emails]) => arrayValue(emails).map((email) => {
+        const owners = subscriptions.filter((item) => normalizeEmail(item.email) === normalizeEmail(email))
+        if (owners.length !== 1) {
+          throw new Error('A news reaction does not resolve to exactly one subscription.')
+        }
+        return {
+          id: stableId('news-reaction', newsId, owners[0].id),
+          news_id: requireString(newsId, 'News item ID'),
+          subscription_id: owners[0].id,
+          created_at: null,
+        }
+      })),
     notifications: arrayValue(community.notifications).map((item) => ({
       id: requireString(item.id, 'Notification ID'),
       subscription_id: requireString(item.subscriptionId, 'Notification owner'),
@@ -422,7 +428,7 @@ function entityKey(name, row) {
     community_reports: 'id',
     firebase_student_links: 'firebase_uid',
     news_items: 'id',
-    news_reactions: 'news_id',
+    news_reactions: 'id',
     notifications: 'id',
     registration_requests: 'id',
     staff_accounts: 'id',

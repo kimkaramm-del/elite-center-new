@@ -1216,6 +1216,7 @@
   }
 
   async function renderRewards() {
+    const now = new Date()
     if (currentRole === 'teacher') {
       try {
         const result = await api('/api/admin/rewards/review')
@@ -1488,7 +1489,6 @@
 
     const month = element('input')
     month.type = 'month'
-    const now = new Date()
     const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1)
     month.value = `${previousMonth.getFullYear()}-${String(previousMonth.getMonth() + 1).padStart(2, '0')}`
     const loadMonth = element('button', 'تحميل كشف الشهر', 'button secondary')

@@ -527,3 +527,33 @@ function createD1Adapter(database, { failOnBatch = null } = {}) {
     },
   }
 }
+
+test('imports repeated subject IDs and news reactions twice without duplicates', async (t) => {
+  const source = structuredClone(fixtureSource)
+  const grade = (id) => ({
+    id, name: `Grade ${id}`, title: `Grade ${id}`, stage: 'Synthetic',
+    subjects: [{ id: 'ar', name: 'Arabic', teachers: [], price: 20, currency: '$' }],
+  })
+  source.catalog = { settings: {}, grades: [grade(8), grade(9)], news: [{ id: 'news-one', title: 'News' }] }
+  source.newsReactions = { reactions: { 'news-one': ['student-a@example.test'] } }
+  const exported = exportFixture(t, createTemporaryDirectory(t), source)
+  const bundle = withoutPhotos(readBundle(exported.manifestPath))
+
+  const database = new Database(':memory:')
+  t.after(() => database.close())
+  database.pragma('foreign_keys = ON')
+  for (const name of ['0001_auth_feed', '0002_catalog_news']) {
+    database.exec(readFileSync(resolve(projectDirectory, `worker/migrations/${name}.sql`), 'utf8'))
+  }
+  const adapter = {
+    prepare: (sql) => ({ bind: (...values) => ({ run: () => database.prepare(sql).run(...values) }) }),
+    batch: async (statements) => database.transaction(() => statements.map((item) => item.run()))(),
+  }
+  await importModule.importD1Bundle(adapter, bundle)
+  await importModule.importD1Bundle(adapter, bundle)
+
+  const count = (table) => database.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get().total
+  assert.equal(count('catalog_subjects'), 2)
+  assert.equal(count('news_reactions'), 1)
+  assert.deepEqual(database.pragma('foreign_key_check'), [])
+})

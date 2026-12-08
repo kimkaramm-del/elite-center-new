@@ -3,7 +3,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 export const EXPORT_FORMAT = 'elite-center-d1-export'
-export const EXPORT_VERSION = 1
+export const EXPORT_VERSION = 2
 
 export const ENTITY_NAMES = [
   'announcements',

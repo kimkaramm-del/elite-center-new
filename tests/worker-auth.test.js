@@ -8,7 +8,9 @@ import Database from 'better-sqlite3'
 import worker from '../worker/src/index.js'
 
 const projectDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const migration = readFileSync(resolve(projectDirectory, 'worker/migrations/0001_auth_feed.sql'), 'utf8')
+const migration = ['0001_auth_feed', '0003_login_attempts']
+  .map((name) => readFileSync(resolve(projectDirectory, `worker/migrations/${name}.sql`), 'utf8'))
+  .join('\n')
 const sessions = await importOptional('../worker/src/auth/sessions.js')
 const authRoutes = await importOptional('../worker/src/routes/auth.js')
 

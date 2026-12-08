@@ -1,6 +1,8 @@
 import { jsonResponse, notImplementedResponse, responseHeaders } from './security.js'
+import { handleAdminRoute } from './routes/admin.js'
 import { handleAuthRoute } from './routes/auth.js'
 import { handleCommunityRoute } from './routes/community.js'
+import { handleCatalogRoute } from './routes/catalog.js'
 import { ImportValidationError, importD1Bundle } from './db/import.js'
 
 export default {
@@ -62,11 +64,17 @@ export default {
       return jsonResponse(request, env, { ok: true })
     }
 
+    const adminResponse = await handleAdminRoute(request, env)
+    if (adminResponse) return adminResponse
+
     const authResponse = await handleAuthRoute(request, env)
     if (authResponse) return authResponse
 
     const communityResponse = await handleCommunityRoute(request, env)
     if (communityResponse) return communityResponse
+
+    const catalogResponse = await handleCatalogRoute(request, env)
+    if (catalogResponse) return catalogResponse
 
     return notImplementedResponse(request, env)
   },

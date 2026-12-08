@@ -1,5 +1,5 @@
 const format = 'elite-center-d1-export'
-const version = 1
+const version = 2
 const maxPhotoBytes = 1_500_000
 const batchSize = 100
 
@@ -13,7 +13,7 @@ const entityDefinitions = [
   {
     name: 'catalog_subjects',
     table: 'catalog_subjects',
-    key: 'id',
+    key: ['grade_id', 'id'],
     columns: ['grade_id', 'id', 'name', 'teachers_json', 'price', 'currency', 'position', 'extra_json'],
   },
   {
@@ -27,12 +27,6 @@ const entityDefinitions = [
     table: 'news_items',
     key: 'id',
     columns: ['id', 'position', 'item_json'],
-  },
-  {
-    name: 'news_reactions',
-    table: 'news_reactions',
-    key: 'id',
-    columns: ['id', 'news_id', 'subscription_id', 'created_at'],
   },
   {
     name: 'registration_requests',
@@ -53,6 +47,12 @@ const entityDefinitions = [
       'subject_ids_json', 'subject_names_json', 'code_salt', 'code_hash', 'active',
       'created_at', 'updated_at',
     ],
+  },
+  {
+    name: 'news_reactions',
+    table: 'news_reactions',
+    key: 'id',
+    columns: ['id', 'news_id', 'subscription_id', 'created_at'],
   },
   {
     name: 'student_profiles',
@@ -203,6 +203,15 @@ export function findRelationshipFailures(entities, photos = []) {
     }
     if (subscription.request_id) subscriptionRequestIds.add(subscription.request_id)
   }
+  const newsIds = new Set(records('news_items').map(({ id }) => id))
+  for (const reaction of records('news_reactions')) {
+    if (!newsIds.has(reaction.news_id)) {
+      failures.push({ entity: 'news_reactions', id: reaction.id, relationship: 'news_id' })
+    }
+    if (!subscriptionIds.has(reaction.subscription_id)) {
+      failures.push({ entity: 'news_reactions', id: reaction.id, relationship: 'subscription_id' })
+    }
+  }
   for (const profile of records('student_profiles')) {
     if (!subscriptionIds.has(profile.subscription_id)) {
       failures.push({ entity: 'student_profiles', id: profile.source_email ?? profile.subscription_id, relationship: 'subscription_id' })
@@ -313,8 +322,9 @@ function validateBundle(bundle) {
   for (const definition of entityDefinitions) {
     const keys = new Set()
     for (const record of bundle.entities[definition.name]) {
-      const key = record?.[definition.key]
-      if (typeof key !== 'string' || key.length === 0 || keys.has(key)) {
+      const parts = [definition.key].flat().map((column) => record?.[column])
+      const key = JSON.stringify(parts)
+      if (parts.some((part) => typeof part !== 'string' || part.length === 0) || keys.has(key)) {
         throw new ImportValidationError('Export entity contains a missing or duplicate key.')
       }
       keys.add(key)
@@ -326,10 +336,10 @@ async function executeBatches(database, definition, records) {
   if (records.length === 0) return
   const placeholders = definition.columns.map(() => '?').join(', ')
   const updates = definition.columns
-    .filter((column) => column !== definition.key)
+    .filter((column) => ![definition.key].flat().includes(column))
     .map((column) => `${column} = excluded.${column}`)
     .join(', ')
-  const query = `INSERT INTO ${definition.table} (${definition.columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT(${definition.key}) DO UPDATE SET ${updates}`
+  const query = `INSERT INTO ${definition.table} (${definition.columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT(${[definition.key].flat().join(', ')}) DO UPDATE SET ${updates}`
 
   for (let offset = 0; offset < records.length; offset += batchSize) {
     const statements = records

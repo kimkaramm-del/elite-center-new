@@ -3,6 +3,8 @@ import { createSession, findSession, revokeSession } from '../auth/sessions.js'
 import { createFirebaseBridge, FirebaseBridgeError } from '../services/firebase-bridge.js'
 
 const studentLifetimeSeconds = 6 * 60 * 60
+const adminLoginWindowMs = 15 * 60 * 1000
+const maximumAdminLoginAttempts = 5
 const adminLifetimeSeconds = 8 * 60 * 60
 const staffRoles = new Set(['admin', 'manager', 'teacher', 'staff', 'counselor'])
 
@@ -293,10 +295,23 @@ async function adminLogin(request, env) {
   if (!env.ADMIN_ACCESS_CODE) {
     return jsonResponse(request, env, { error: 'Administrator login is not configured.' }, 503)
   }
+  const ip = request.headers.get('cf-connecting-ip') ?? 'unknown'
+  const timestamp = typeof env.now === 'function' ? env.now() : Date.now()
+  await env.DB.prepare('DELETE FROM admin_login_attempts WHERE attempted_at <= ?')
+    .bind(timestamp - adminLoginWindowMs).run()
+  // Record first, then count, so parallel guesses cannot slip past the limit.
+  await env.DB.prepare('INSERT INTO admin_login_attempts (ip, attempted_at) VALUES (?, ?)')
+    .bind(ip, timestamp).run()
+  const attempts = await env.DB.prepare('SELECT COUNT(*) AS total FROM admin_login_attempts WHERE ip = ?')
+    .bind(ip).first()
+  if (Number(attempts.total) > maximumAdminLoginAttempts) {
+    return jsonResponse(request, env, { error: 'محاولات كثيرة. انتظر قليلاً ثم حاول مجدداً.' }, 429)
+  }
   if (typeof payload?.code !== 'string' ||
       !constantTimeStringEqual(payload.code, env.ADMIN_ACCESS_CODE)) {
     return jsonResponse(request, env, { error: 'Invalid administrator access code.' }, 401)
   }
+  await env.DB.prepare('DELETE FROM admin_login_attempts WHERE ip = ?').bind(ip).run()
   return issueSession(request, env, {
     principalId: 'admin',
     role: 'admin',

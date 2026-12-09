@@ -1,6 +1,9 @@
 {
   "name": "elite-center-staging",
   "main": "src/index.js",
+  "triggers": {
+    "crons": ["15 4 * * *"]
+  },
   "compatibility_date": "2026-12-08",
   "workers_dev": true,
   "assets": { "directory": "../admin-panel/dist" },

@@ -80,7 +80,7 @@ function createD1() {
   return { database, adapter }
 }
 
-test('defers profile reads to the existing Node API', async () => {
+test('requires authentication before reading profile data', async () => {
   const { database, adapter } = createD1()
 
   try {
@@ -89,8 +89,8 @@ test('defers profile reads to the existing Node API', async () => {
       { DB: adapter },
     )
 
-    assert.equal(response.status, 501)
-    assert.deepEqual(await response.json(), { error: 'Route not implemented.' })
+    assert.equal(response.status, 401)
+    assert.deepEqual(await response.json(), { error: 'سجّل الدخول لعرض ملفك الشخصي.' })
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM student_profiles').get().count, 0)
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM student_photos').get().count, 0)
   } finally {
@@ -98,7 +98,7 @@ test('defers profile reads to the existing Node API', async () => {
   }
 })
 
-test('does not write profile data when Worker profile updates are deferred', async () => {
+test('requires authentication before updating profile data', async () => {
   const { database, adapter } = createD1()
 
   try {
@@ -111,8 +111,8 @@ test('does not write profile data when Worker profile updates are deferred', asy
       { DB: adapter },
     )
 
-    assert.equal(response.status, 501)
-    assert.deepEqual(await response.json(), { error: 'Route not implemented.' })
+    assert.equal(response.status, 401)
+    assert.deepEqual(await response.json(), { error: 'سجّل الدخول لعرض ملفك الشخصي.' })
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM student_profiles').get().count, 0)
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM student_photos').get().count, 0)
   } finally {

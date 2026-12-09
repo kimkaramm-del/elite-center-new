@@ -178,12 +178,22 @@ test('month closing, objections, approval, and payment follow the statement stat
   assert.equal(resolution.status, 200)
 
   env.setNow(Date.parse('2026-12-13T06:00:00.000Z'))
-  const approval = await call(env, '/api/admin/rewards', 'POST', {
+
+  // Simulate a fresh admin login after the review period has elapsed.
+  const renewedAdminToken = 'admin-renewed-session-token'
+  await createSession(env, {
+    principalId: 'admin-one',
+    role: 'admin',
+    token: renewedAdminToken,
+    lifetimeSeconds: 3600,
+  })
+
+  const approval = await callAs(env, '/api/admin/rewards', renewedAdminToken, 'POST', {
     action: 'statement', decision: 'approve', statementId: statement.id,
   })
   assert.equal(approval.status, 200)
 
-  const payment = await call(env, '/api/admin/rewards', 'POST', {
+  const payment = await callAs(env, '/api/admin/rewards', renewedAdminToken, 'POST', {
     action: 'statement', decision: 'pay', statementId: statement.id,
     method: 'cash', receivedBy: 'Student One', receiptReference: 'RECEIPT-001',
   })
@@ -219,7 +229,7 @@ async function seedStudents(env) {
     token: studentToken, lifetimeSeconds: 3600,
   })
   await createSession(env, {
-    principalId: 'admin-one', role: 'admin', token: adminToken, lifetimeSeconds: 3600,
+    principalId: 'admin-one', role: 'admin', token: adminToken, lifetimeSeconds: 24 * 60 * 60,
   })
 }
 
@@ -283,3 +293,51 @@ function createEnv() {
     setNow: (value) => { now = value },
   }
 }
+
+test('scheduled rewards close the previous month and expire unclaimed statements idempotently', async () => {
+  const env = createEnv()
+  await seedStudents(env)
+  await call(env, '/api/admin/rewards', 'POST', {
+    action: 'settings',
+    cash: { attendance: 100, homework: 100, results: 100, referral: 100 },
+    points: { attendance: 1, homework: 2, results: 3, referral: 4 },
+    maxExcusedAbsences: 0,
+    unclaimedPolicy: 'invoice-credit',
+    reason: 'إعداد سياسة الرصيد غير المستلم للاختبار',
+  })
+  const oldStatement = {
+    id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    month: '2026-10', subscriptionId: 'student-1', amount: 75,
+    status: 'approved', approvedAt: '2026-10-01T00:00:00.000Z',
+  }
+  env.raw.prepare(`INSERT INTO reward_statements
+    (id, subscription_id, month, amount, status, review_until, approved_at, item_json)
+    VALUES (?, ?, ?, ?, 'approved', ?, ?, ?)`)
+    .run(oldStatement.id, oldStatement.subscriptionId, oldStatement.month, oldStatement.amount,
+      '2026-10-04T00:00:00.000Z', oldStatement.approvedAt, JSON.stringify(oldStatement))
+
+  const scheduledTime = Date.parse('2026-12-09T04:15:00.000Z')
+  // Simulate a delayed cron delivery: month selection and statement dates must
+  // use the scheduled timestamp, not the later wall-clock time.
+  env.setNow(Date.parse('2027-01-10T12:00:00.000Z'))
+  await worker.scheduled({ scheduledTime }, env)
+  const expired = env.raw.prepare('SELECT status, item_json FROM reward_statements WHERE id = ?')
+    .get(oldStatement.id)
+  assert.equal(expired.status, 'credited')
+  assert.equal(JSON.parse(expired.item_json).payment.method, 'invoice-credit')
+  assert.equal(env.raw.prepare(`SELECT COUNT(*) AS count FROM reward_adjustments
+    WHERE subscription_id = 'student-1' AND month = '2026-10' AND currency = 'audit'`).get().count, 1)
+  assert.equal(env.raw.prepare(`SELECT COUNT(*) AS count FROM notifications
+    WHERE subscription_id = 'student-1' AND type = 'reward' AND reference_id = ?`).get(oldStatement.id).count, 1)
+
+  const closed = env.raw.prepare("SELECT COUNT(*) AS count FROM reward_closed_months WHERE month = '2026-11'").get()
+  assert.equal(closed.count, 1)
+  const statementDates = env.raw.prepare("SELECT closed_at FROM reward_closed_months WHERE month = '2026-11'").get()
+  assert.equal(statementDates.closed_at, '2026-12-09T04:15:00.000Z')
+  assert.equal(env.raw.prepare("SELECT COUNT(*) AS count FROM notifications WHERE type = 'reward' AND text LIKE '%2026-11%'").get().count, 2)
+
+  await worker.scheduled({ scheduledTime }, env)
+  assert.equal(env.raw.prepare("SELECT COUNT(*) AS count FROM reward_closed_months WHERE month = '2026-11'").get().count, 1)
+  assert.equal(env.raw.prepare(`SELECT COUNT(*) AS count FROM reward_adjustments
+    WHERE subscription_id = 'student-1' AND month = '2026-10' AND currency = 'audit'`).get().count, 1)
+})

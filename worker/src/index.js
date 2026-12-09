@@ -8,11 +8,15 @@ import { handleRecordRoute } from './routes/records.js'
 import { handleTeacherContentRoute } from './routes/teacher-content.js'
 import { handleProfileRoute } from './routes/profile.js'
 import { handleRewardRoute } from './routes/rewards.js'
-import { handleAdminRewardsRoute } from './routes/rewards-admin.js'
+import { handleAdminRewardsRoute, runScheduledRewards } from './routes/rewards-admin.js'
 import { handleCatalogRoute } from './routes/catalog.js'
 import { ImportValidationError, importD1Bundle } from './db/import.js'
 
 export default {
+  async scheduled(controller, env) {
+    await runScheduledRewards(env, controller.scheduledTime)
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url)
 

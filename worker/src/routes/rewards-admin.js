@@ -290,6 +290,21 @@ async function reviewHomework(request, env, payload, actor) {
       UPDATE reward_submissions SET status = ?, reviewed_at = ?, reviewed_by = ?, review_reason = ?
       WHERE id = ? AND status = 'pending'
     `).bind(status, reviewedAt, actor.id, reason, submissionId),
+    env.DB.prepare(`
+      INSERT INTO notifications (id, subscription_id, type, reference_id, text, created_at)
+      SELECT ?, subscription_id, 'reward', id, ?, ? FROM reward_submissions
+      WHERE id = ? AND status = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+          WHERE n.subscription_id = reward_submissions.subscription_id
+            AND n.type = 'reward'
+            AND n.reference_id = reward_submissions.id
+            AND n.text = ?
+        )
+    `).bind(crypto.randomUUID(),
+      decision === 'approve' ? 'تم اعتماد تسليم الواجب واحتسابه ضمن المكافآت.' : 'تمت مراجعة تسليم الواجب ورفضه. راجع سبب المراجعة في صفحة المكافآت.',
+      reviewedAt, submissionId, status,
+      decision === 'approve' ? 'تم اعتماد تسليم الواجب واحتسابه ضمن المكافآت.' : 'تمت مراجعة تسليم الواجب ورفضه. راجع سبب المراجعة في صفحة المكافآت.'),
   ])
   if (!changed(result[1])) return fail(request, env, 'تمت مراجعة التسليم أو لم يعد موجوداً.', 409)
   return jsonResponse(request, env, { ok: true })
@@ -386,21 +401,29 @@ async function createAdjustment(request, env, payload, actor) {
 }
 
 async function closeMonth(request, env, payload, actor) {
-  const month = payload.month
-  const now = new Date(currentTime(env))
+  const result = await closeRewardMonthInDatabase(env, payload.month, actor.id)
+  return result.ok
+    ? jsonResponse(request, env, result.body, result.status)
+    : fail(request, env, result.error, result.status)
+}
+
+async function closeRewardMonthInDatabase(env, month, actorId, scheduledNow = currentTime(env)) {
+  const now = new Date(scheduledNow)
   const currentMonth = now.toISOString().slice(0, 7)
   if (!validRewardMonth(month) || month >= currentMonth) {
-    return fail(request, env, 'لا يمكن إغلاق شهر غير مكتمل.', 400)
+    return { ok: false, status: 400, error: 'لا يمكن إغلاق شهر غير مكتمل.' }
   }
   const previousMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
     .toISOString().slice(0, 7)
   if (month === previousMonth && now.getUTCDate() <= 3) {
-    return fail(request, env, 'تستمر مراجعة المعلم والإدارة حتى اليوم الثالث قبل إصدار الكشف.', 409)
+    return { ok: false, status: 409, error: 'تستمر مراجعة المعلم والإدارة حتى اليوم الثالث قبل إصدار الكشف.' }
   }
   const rewards = await readRewards(env.DB)
-  if (!rewards.settingsConfigured) return fail(request, env, 'أدخل قواعد توزيع المكافآت قبل إغلاق الشهر.', 409)
+  if (!rewards.settingsConfigured) {
+    return { ok: false, status: 409, error: 'أدخل قواعد توزيع المكافآت قبل إغلاق الشهر.' }
+  }
   if (await isRewardMonthClosed(env.DB, month)) {
-    return fail(request, env, 'أُغلق كشف هذا الشهر مسبقاً.', 409)
+    return { ok: false, status: 409, error: 'أُغلق كشف هذا الشهر مسبقاً.' }
   }
 
   const [subscriptions, attendanceRows, markRows] = await Promise.all([
@@ -416,8 +439,8 @@ async function closeMonth(request, env, payload, actor) {
     id: row.id, subscriptionId: row.subscription_id, subject: row.subject,
     score: row.score, maxScore: row.max_score, date: row.date,
   }))
-  const openedAt = currentDate(env)
-  const reviewUntil = new Date(currentTime(env) + 3 * 24 * 60 * 60 * 1000).toISOString()
+  const openedAt = now.toISOString()
+  const reviewUntil = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000).toISOString()
   const statements = subscriptions.results.map(subscriptionFromRow)
     .filter((student) => Boolean(student.gradeId || student.grade || student.requestId))
     .map((student) => {
@@ -428,12 +451,12 @@ async function closeMonth(request, env, payload, actor) {
         id: crypto.randomUUID(), month, subscriptionId: student.id,
         studentName: student.studentName || 'طالب', amount: summary.winnerAccount.earned,
         points: summary.points, metrics: summary.metrics, status: 'review',
-        openedAt, reviewUntil, objection: null, closedBy: actor.id,
+        openedAt, reviewUntil, objection: null, closedBy: actorId,
       }
     })
   const operations = [env.DB.prepare(`
     INSERT INTO reward_closed_months (month, closed_at, closed_by) VALUES (?, ?, ?)
-  `).bind(month, openedAt, actor.id)]
+  `).bind(month, openedAt, actorId)]
   for (const statement of statements) {
     operations.push(env.DB.prepare(`
       INSERT INTO reward_statements
@@ -441,14 +464,104 @@ async function closeMonth(request, env, payload, actor) {
       VALUES (?, ?, ?, ?, 'review', ?, NULL, ?)
     `).bind(statement.id, statement.subscriptionId, statement.month, statement.amount,
       statement.reviewUntil, JSON.stringify(statement)))
+    operations.push(env.DB.prepare(`
+      INSERT INTO notifications (id, subscription_id, type, reference_id, text, created_at)
+      VALUES (?, ?, 'reward', ?, ?, ?)
+    `).bind(crypto.randomUUID(), statement.subscriptionId, statement.id,
+      `تم إصدار كشف مكافآت شهر ${month}. يمكنك مراجعته وتقديم اعتراض خلال المهلة المحددة.`, openedAt))
   }
   try {
     await env.DB.batch(operations)
   } catch (error) {
-    if (isUniqueError(error)) return fail(request, env, 'أُغلق كشف هذا الشهر مسبقاً.', 409)
+    if (isUniqueError(error)) {
+      return { ok: false, status: 409, error: 'أُغلق كشف هذا الشهر مسبقاً.' }
+    }
     throw error
   }
-  return jsonResponse(request, env, { count: statements.length, reviewUntil }, 201)
+  return { ok: true, status: 201, body: { count: statements.length, reviewUntil, month } }
+}
+
+export async function runScheduledRewards(env, scheduledTime = currentTime(env)) {
+  const now = new Date(scheduledTime)
+  if (!Number.isFinite(now.getTime())) throw new TypeError('Invalid scheduled timestamp.')
+  const expired = await expireUnclaimedStatements(env, now)
+  let closed = null
+  if (now.getUTCDate() > 3) {
+    const previousMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
+      .toISOString().slice(0, 7)
+    if (await isRewardMonthClosed(env.DB, previousMonth)) {
+      closed = { month: previousMonth, alreadyClosed: true }
+    } else {
+      const result = await closeRewardMonthInDatabase(env, previousMonth, 'system', now.getTime())
+      if (result.ok) closed = result.body
+      else if (result.error === 'أدخل قواعد توزيع المكافآت قبل إغلاق الشهر.') {
+        closed = { month: previousMonth, skipped: 'settings-not-configured' }
+      } else {
+        throw new Error(result.error)
+      }
+    }
+  }
+  return { expired, closed }
+}
+
+async function expireUnclaimedStatements(env, now) {
+  const settings = await readRewards(env.DB)
+  const policy = settings.settings?.unclaimedPolicy
+  if (!['forfeit', 'invoice-credit'].includes(policy)) return 0
+  const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString()
+  const rows = await env.DB.prepare(`
+    SELECT * FROM reward_statements
+    WHERE status = 'approved' AND approved_at IS NOT NULL AND approved_at <= ?
+    ORDER BY approved_at, id
+  `).bind(cutoff).all()
+  let expired = 0
+  for (const row of rows.results) {
+    const statement = parseObject(row.item_json)
+    const nextStatus = policy === 'invoice-credit' ? 'credited' : 'expired'
+    const processedAt = now.toISOString()
+    statement.status = nextStatus
+    statement.payment = {
+      method: policy === 'invoice-credit' ? 'invoice-credit' : 'forfeit',
+      amount: row.amount,
+      paidAt: processedAt,
+      paidBy: 'system',
+      reason: 'تطبيق سياسة الرصيد غير المستلم بعد 30 يوماً.',
+    }
+    const audit = {
+      id: crypto.randomUUID(), subscriptionId: row.subscription_id, currency: 'audit', amount: 0,
+      reason: `انتهاء مهلة استلام كشف ${row.month}: ${nextStatus}.`,
+      createdAt: processedAt, createdBy: 'system',
+    }
+    const result = await env.DB.batch([
+      env.DB.prepare(`
+        UPDATE reward_statements SET status = ?, item_json = ?
+        WHERE id = ? AND status = 'approved' AND approved_at <= ?
+      `).bind(nextStatus, JSON.stringify(statement), row.id, cutoff),
+      env.DB.prepare(`
+        INSERT INTO reward_adjustments (id, subscription_id, month, currency, amount, created_at, item_json)
+        SELECT ?, ?, ?, 'audit', 0, ?, ?
+        WHERE EXISTS (SELECT 1 FROM reward_statements WHERE id = ? AND status = ?)
+          AND NOT EXISTS (SELECT 1 FROM reward_adjustments WHERE subscription_id = ? AND month = ?
+            AND currency = 'audit' AND json_extract(item_json, '$.reason') = ?)
+      `).bind(audit.id, row.subscription_id, row.month, processedAt, JSON.stringify(audit),
+        row.id, nextStatus, row.subscription_id, row.month, audit.reason),
+      env.DB.prepare(`
+        INSERT INTO notifications (id, subscription_id, type, reference_id, text, created_at)
+        SELECT ?, ?, 'reward', ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM reward_statements WHERE id = ? AND status = ?)
+          AND NOT EXISTS (SELECT 1 FROM notifications WHERE subscription_id = ? AND type = 'reward' AND reference_id = ? AND text = ?)
+      `).bind(crypto.randomUUID(), row.subscription_id, row.id,
+        policy === 'invoice-credit'
+          ? `تم تحويل مكافأة شهر ${row.month} إلى رصيد دائن وفق سياسة الرصيد غير المستلم.`
+          : `انتهت مهلة استلام مكافأة شهر ${row.month} وفق سياسة الرصيد غير المستلم.`,
+        processedAt, row.id, nextStatus, row.subscription_id, row.id,
+        policy === 'invoice-credit'
+          ? `تم تحويل مكافأة شهر ${row.month} إلى رصيد دائن وفق سياسة الرصيد غير المستلم.`
+          : `انتهت مهلة استلام مكافأة شهر ${row.month} وفق سياسة الرصيد غير المستلم.`),
+    ])
+    if (changed(result[0])) expired += 1
+  }
+  return expired
 }
 
 async function updateStatement(request, env, payload, actor) {
@@ -469,12 +582,21 @@ async function updateStatement(request, env, payload, actor) {
     statement.status = 'approved'
     statement.approvedAt = now
     statement.approvedBy = actor.id
-    const result = await env.DB.prepare(`
-      UPDATE reward_statements SET status = 'approved', approved_at = ?, item_json = ?
-      WHERE id = ? AND status = 'review' AND review_until <= ?
-        AND COALESCE(json_extract(item_json, '$.objection.status'), '') <> 'open'
-    `).bind(now, JSON.stringify(statement), statementId, now).run()
-    return changed(result)
+    const result = await env.DB.batch([
+      env.DB.prepare(`
+        UPDATE reward_statements SET status = 'approved', approved_at = ?, item_json = ?
+        WHERE id = ? AND status = 'review' AND review_until <= ?
+          AND COALESCE(json_extract(item_json, '$.objection.status'), '') <> 'open'
+      `).bind(now, JSON.stringify(statement), statementId, now),
+      env.DB.prepare(`
+        INSERT INTO notifications (id, subscription_id, type, reference_id, text, created_at)
+        SELECT ?, subscription_id, 'reward', id, ?, ? FROM reward_statements
+        WHERE id = ? AND status = 'approved'
+          AND NOT EXISTS (SELECT 1 FROM notifications WHERE type = 'reward' AND reference_id = ? AND text = ?)
+      `).bind(crypto.randomUUID(), `تم اعتماد كشف مكافآت شهر ${row.month}.`, now,
+        statementId, statementId, `تم اعتماد كشف مكافآت شهر ${row.month}.`),
+    ])
+    return changed(result[0])
       ? jsonResponse(request, env, { ok: true })
       : fail(request, env, 'تعذر اعتماد الكشف؛ ربما عولج بطلب آخر.', 409)
   }
@@ -493,12 +615,28 @@ async function updateStatement(request, env, payload, actor) {
     statement.objection.response = reason
     statement.objection.resolvedAt = now
     if (resolution === 'accept') statement.amount = amount
-    const result = await env.DB.prepare(`
-      UPDATE reward_statements SET amount = ?, item_json = ?
-      WHERE id = ? AND status = 'review'
-        AND COALESCE(json_extract(item_json, '$.objection.status'), '') = 'open'
-    `).bind(resolution === 'accept' ? amount : row.amount, JSON.stringify(statement), statementId).run()
-    return changed(result)
+    const result = await env.DB.batch([
+      env.DB.prepare(`
+        UPDATE reward_statements SET amount = ?, item_json = ?
+        WHERE id = ? AND status = 'review'
+          AND COALESCE(json_extract(item_json, '$.objection.status'), '') = 'open'
+      `).bind(resolution === 'accept' ? amount : row.amount, JSON.stringify(statement), statementId),
+      env.DB.prepare(`
+        INSERT INTO notifications (id, subscription_id, type, reference_id, text, created_at)
+        SELECT ?, subscription_id, 'reward', id, ?, ? FROM reward_statements
+        WHERE id = ? AND status = 'review'
+          AND COALESCE(json_extract(item_json, '$.objection.status'), '') = 'resolved'
+          AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+            WHERE n.subscription_id = reward_statements.subscription_id
+              AND n.type = 'reward'
+              AND n.reference_id = reward_statements.id
+              AND n.text = ?
+          )
+      `).bind(crypto.randomUUID(), 'تمت معالجة اعتراضك على كشف المكافآت.',
+        now, statementId, 'تمت معالجة اعتراضك على كشف المكافآت.'),
+    ])
+    return changed(result[0])
       ? jsonResponse(request, env, { ok: true })
       : fail(request, env, 'تمت معالجة الاعتراض مسبقاً.', 409)
   }
@@ -517,11 +655,26 @@ async function updateStatement(request, env, payload, actor) {
       method, receivedBy, receiptReference, amount: row.amount,
       paidAt: now, paidBy: actor.id,
     }
-    const result = await env.DB.prepare(`
-      UPDATE reward_statements SET status = 'paid', item_json = ?
-      WHERE id = ? AND status = 'approved'
-    `).bind(JSON.stringify(statement), statementId).run()
-    return changed(result)
+    const result = await env.DB.batch([
+      env.DB.prepare(`
+        UPDATE reward_statements SET status = 'paid', item_json = ?
+        WHERE id = ? AND status = 'approved'
+      `).bind(JSON.stringify(statement), statementId),
+      env.DB.prepare(`
+        INSERT INTO notifications (id, subscription_id, type, reference_id, text, created_at)
+        SELECT ?, subscription_id, 'reward', id, ?, ? FROM reward_statements
+        WHERE id = ? AND status = 'paid'
+          AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+            WHERE n.subscription_id = reward_statements.subscription_id
+              AND n.type = 'reward'
+              AND n.reference_id = reward_statements.id
+              AND n.text = ?
+          )
+      `).bind(crypto.randomUUID(), `تم تسجيل صرف مكافأة شهر ${row.month}.`,
+        now, statementId, `تم تسجيل صرف مكافأة شهر ${row.month}.`),
+    ])
+    return changed(result[0])
       ? jsonResponse(request, env, { ok: true })
       : fail(request, env, 'تم تسجيل صرف الكشف مسبقاً.', 409)
   }

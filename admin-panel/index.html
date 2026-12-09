@@ -7,6 +7,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' __CSP_CONNECT_SRC__; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'">
     <title>إدارة مركز النخبة</title>
     <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./navigation.css">
     <script src="./runtime-config.js" defer></script>
     <script src="./app.js" defer></script>
   </head>
@@ -33,19 +34,94 @@
       </section>
 
       <section id="dashboard" class="hidden">
-        <div id="summary" class="summary-grid"></div>
-        <nav class="tabs" aria-label="أقسام الإدارة">
-          <button class="tab active" data-view="requests" type="button">طلبات التسجيل</button>
-          <button class="tab" data-view="subscriptions" type="button">الاشتراكات</button>
-          <button class="tab" data-view="teachers" type="button">الأساتذة</button>
-          <button class="tab" data-view="announcements" type="button">الإعلانات</button>
-          <button class="tab" data-view="moderation" type="button">المجتمع والبلاغات</button>
-          <button class="tab" data-view="marks" type="button">العلامات</button>
-          <button class="tab" data-view="attendance" type="button">الحضور</button>
-          <button class="tab" data-view="rewards" type="button">المكافآت والرصيد</button>
-          <button class="tab" data-view="catalog" type="button">محتوى التطبيق</button>
-        </nav>
-        <section id="view" class="panel view-panel" aria-live="polite"></section>
+        <section class="dashboard-hero" aria-label="مساحة تعليمية وإدارية لمركز النخبة">
+          <div class="dashboard-hero__copy">
+            <p class="dashboard-hero__eyebrow">ELITE LEARNING SPACE</p>
+            <h2>كل إنجاز يبدأ بفكرة.</h2>
+            <p>منظومة واحدة لمتابعة الطلاب، وتنظيم المسارات الدراسية، وصناعة تجربة تعليمية أفضل.</p>
+            <div class="dashboard-hero__tags" aria-hidden="true">
+              <span>تعليم</span><span>متابعة</span><span>تميّز</span>
+            </div>
+          </div>
+          <div class="learning-art" aria-hidden="true">
+            <div class="learning-art__glow"></div>
+            <div class="learning-art__book">
+              <div class="learning-art__cover"></div>
+              <div class="learning-art__page learning-art__page--left"></div>
+              <div class="learning-art__page learning-art__page--right"></div>
+              <div class="learning-art__spine"></div>
+            </div>
+            <div class="learning-art__tile learning-art__tile--math">π</div>
+            <div class="learning-art__tile learning-art__tile--grade">A+</div>
+            <div class="learning-art__tile learning-art__tile--science">✦</div>
+            <div class="learning-art__pencil"></div>
+            <div class="learning-art__spark learning-art__spark--one"></div>
+            <div class="learning-art__spark learning-art__spark--two"></div>
+          </div>
+        </section>
+        <div class="dashboard-layout">
+          <aside class="admin-sidebar" aria-label="التنقل الإداري">
+            <div class="sidebar-brand">
+              <span class="sidebar-emblem" aria-hidden="true">
+                <svg viewBox="0 0 40 40" fill="none">
+                  <path d="M7 10.5c5.1-1.6 9.5-.8 13 2.2v18c-3.5-3-7.9-3.8-13-2.2v-18Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                  <path d="M33 10.5c-5.1-1.6-9.5-.8-13 2.2v18c3.5-3 7.9-3.8 13-2.2v-18Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                  <path d="M20 13v17.5" stroke="currentColor" stroke-width="1.7"/>
+                  <path d="m14 7 6-3 6 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+              <span class="sidebar-brand-copy">
+                <span class="sidebar-kicker">ELITE CENTRE</span>
+                <strong>إدارة المركز</strong>
+                <span class="sidebar-caption">مساحة العمل الإدارية</span>
+              </span>
+            </div>
+            <p class="sidebar-section-label">القوائم الرئيسية</p>
+            <nav class="tabs admin-nav" aria-label="أقسام الإدارة">
+              <button class="tab active" data-view="requests" aria-current="page" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.8h7l4 4V20H7a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8.5 12h7M8.5 16h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+                <span class="nav-label">طلبات التسجيل</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+              <button class="tab" data-view="subscriptions" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5h16v11H4zM4 10.5h16M8 15h3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M7 4.5h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+                <span class="nav-label">الاشتراكات</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+              <button class="tab" data-view="teachers" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 4.5a3.2 3.2 0 0 1 0 6.2M17 14.5h.5a3.5 3.5 0 0 1 3.5 3.5V20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+                <span class="nav-label">الأساتذة</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+              <button class="tab" data-view="announcements" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 14V9a1.5 1.5 0 0 1 1.5-1.5h3L18 4v15l-9.5-3.5h-3A1.5 1.5 0 0 1 4 14Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.5 15.5 1.5 4h3l-2-5M20 9l2-1M20 14l2 1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+                <span class="nav-label">الإعلانات</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+              <button class="tab" data-view="moderation" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5h16v11H11l-5 3v-3H4v-11Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 9h8M8 13h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+                <span class="nav-label">المجتمع والبلاغات</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+              <button class="tab" data-view="marks" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M5 3.5h14v17H5zM8 8h8M8 12h3M8 16h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m14 11 1.5 1.5L19 9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span class="nav-label">العلامات</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+              <button class="tab" data-view="attendance" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="16" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17M8 14l2.2 2.2 5-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span class="nav-label">الحضور</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+              <button class="tab" data-view="rewards" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5v17M16 7H9.5a2.5 2.5 0 0 0 0 5H14a2.5 2.5 0 0 1 0 5H7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M5 5h14v14H5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
+                <span class="nav-label">المكافآت والرصيد</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+              <button class="tab" data-view="catalog" aria-controls="view" type="button">
+                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5v-12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8M8 10.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+                <span class="nav-label">محتوى التطبيق</span><span class="nav-marker" aria-hidden="true"></span>
+              </button>
+            </nav>
+            <div class="sidebar-foot"><span class="sidebar-live-dot"></span><span>النظام الإداري</span><span class="sidebar-foot-version">ELITE</span></div>
+          </aside>
+          <div class="dashboard-content">
+            <div id="summary" class="summary-grid"></div>
+            <section id="view" class="panel view-panel" aria-live="polite"></section>
+          </div>
+        </div>
       </section>
       <footer class="footer">𝐃𝐞𝐯𝐞𝐥𝐨𝐩𝐞𝐝 𝐛𝐲 𝐒𝐯𝐒-𝐓𝐄𝐂</footer>
     </main>

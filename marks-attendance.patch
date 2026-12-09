@@ -1,0 +1,458 @@
+diff --git a/tests/worker-admin.test.js b/tests/worker-admin.test.js
+index d4ba98a..ac1f67f 100644
+--- a/tests/worker-admin.test.js
++++ b/tests/worker-admin.test.js
+@@ -53,7 +53,7 @@ function post(env, path, body) {
+ function createEnv() {
+   const raw = new Database(':memory:')
+   raw.pragma('foreign_keys = ON')
+-  for (const name of ['0001_auth_feed', '0002_catalog_news', '0003_login_attempts']) {
++  for (const name of ['0001_auth_feed', '0002_catalog_news', '0003_login_attempts', '0005_marks_attendance']) {
+     raw.exec(read(`../worker/migrations/${name}.sql`))
+   }
+   raw.exec(read('../worker/seed/catalog.sql'))
+diff --git a/tests/worker-records.test.js b/tests/worker-records.test.js
+new file mode 100644
+index 0000000..a9a7779
+--- /dev/null
++++ b/tests/worker-records.test.js
+@@ -0,0 +1,67 @@
++import assert from 'node:assert/strict'
++import { readFileSync, readdirSync } from 'node:fs'
++import { test } from 'node:test'
++import Database from 'better-sqlite3'
++import worker from '../worker/src/index.js'
++import { createSession } from '../worker/src/auth/sessions.js'
++
++test('records attendance and marks for enrolled students only', async () => {
++  const env = createEnv()
++  env.raw.exec(`INSERT INTO subscriptions (id, student_name, grade_id, subject_ids_json)
++    VALUES ('a', 'A', '8', '["ar"]'), ('b', 'B', '9', '["ar"]')`)
++  await createSession(env, { principalId: 'admin', role: 'admin', token: 'administrator-session-token', lifetimeSeconds: 3600 })
++  await createSession(env, { principalId: 'a', role: 'student', token: 'student-a-session-token', lifetimeSeconds: 3600 })
++  const call = async (path, body, token = 'administrator-session-token') => {
++    const response = await worker.fetch(new Request(`https://worker.test${path}`, {
++      method: body ? 'POST' : 'GET',
++      headers: { authorization: `Bearer ${token}` },
++      ...(body ? { body: JSON.stringify(body) } : {}),
++    }), env)
++    return { status: response.status, body: await response.json() }
++  }
++  const lesson = { gradeId: 8, subjectId: 'ar', date: '2026-12-01' }
++  const query = '/api/admin/attendance?gradeId=8&subjectId=ar&date=2026-12-01'
++  assert.deepEqual((await call('/api/admin/marks/roster?gradeId=8&subjectId=ar')).body.items.map((s) => s.id), ['a'])
++
++  for (const status of ['absent', 'present']) {
++    assert.equal((await call('/api/admin/attendance', { ...lesson, entries: [{ studentId: 'a', status }] })).body.saved, 1)
++  }
++  assert.deepEqual((await call(query)).body.records.map((r) => r.status), ['present'])
++  assert.equal((await call('/api/admin/attendance', { ...lesson, entries: [{ studentId: 'b', status: 'present' }] })).status, 400)
++
++  const exam = { ...lesson, exam: 'Quiz', term: 'First', maxScore: 20 }
++  const save = (score) => call('/api/admin/marks/entry', { ...exam, entries: [{ subscriptionId: 'a', score }] })
++  assert.equal((await save(15)).body.replacedCount, 0)
++  assert.equal((await save(18)).body.replacedCount, 1)
++  assert.equal((await save(21)).status, 400)
++  const marks = (await call('/api/marks', null, 'student-a-session-token')).body.items
++  assert.deepEqual(marks.map((m) => [m.score, m.maxScore]), [[18, 20]])
++  assert.equal((await call('/api/admin/data')).body.marks.length, 1)
++  assert.equal((await call(query, null, 'student-a-session-token')).status, 401)
++})
++
++function createEnv() {
++  const raw = new Database(':memory:')
++  raw.pragma('foreign_keys = ON')
++  const directory = new URL('../worker/migrations/', import.meta.url)
++  for (const name of readdirSync(directory).sort()) raw.exec(readFileSync(new URL(name, directory), 'utf8'))
++  const DB = {
++    prepare(sql) {
++      let values = []
++      const statement = {
++        bind: (...next) => { values = next; return statement },
++        first: async () => raw.prepare(sql).get(...values) ?? null,
++        all: async () => ({ results: raw.prepare(sql).all(...values) }),
++        run: async () => ({ meta: { changes: raw.prepare(sql).run(...values).changes } }),
++      }
++      return statement
++    },
++    batch: async (statements) => {
++      const results = []
++      for (const statement of statements) results.push(await statement.run())
++      return results
++    },
++  }
++  raw.exec(readFileSync(new URL('../worker/seed/catalog.sql', import.meta.url), 'utf8'))
++  return { DB, raw }
++}
+diff --git a/worker/migrations/0005_marks_attendance.sql b/worker/migrations/0005_marks_attendance.sql
+new file mode 100644
+index 0000000..259da85
+--- /dev/null
++++ b/worker/migrations/0005_marks_attendance.sql
+@@ -0,0 +1,33 @@
++CREATE TABLE IF NOT EXISTS marks (
++  subscription_id TEXT NOT NULL,
++  subject TEXT NOT NULL,
++  exam TEXT NOT NULL,
++  term TEXT NOT NULL,
++  id TEXT NOT NULL,
++  score REAL NOT NULL,
++  max_score REAL NOT NULL,
++  date TEXT NOT NULL,
++  batch_id TEXT,
++  created_at TEXT NOT NULL,
++  PRIMARY KEY (subscription_id, subject, exam, term)
++);
++
++CREATE TABLE IF NOT EXISTS mark_imports (
++  id TEXT PRIMARY KEY NOT NULL,
++  imported_at TEXT NOT NULL,
++  import_json TEXT NOT NULL
++);
++
++CREATE TABLE IF NOT EXISTS attendance_records (
++  date TEXT NOT NULL,
++  grade_id INTEGER NOT NULL,
++  subject_id TEXT NOT NULL,
++  student_id TEXT NOT NULL,
++  grade_title TEXT NOT NULL,
++  subject TEXT NOT NULL,
++  student_name TEXT NOT NULL,
++  status TEXT NOT NULL CHECK (status IN ('present', 'absent', 'late', 'excused')),
++  recorded_by TEXT NOT NULL,
++  updated_at TEXT NOT NULL,
++  PRIMARY KEY (date, grade_id, subject_id, student_id)
++);
+diff --git a/worker/src/db/admin.js b/worker/src/db/admin.js
+index 98bc2ad..bceefbb 100644
+--- a/worker/src/db/admin.js
++++ b/worker/src/db/admin.js
+@@ -2,7 +2,7 @@ import { emptyRewards } from '../../../server/rewards.js'
+ import { readCatalog } from './catalog.js'
+ 
+ export async function readDashboard(db) {
+-  const [catalog, requests, subscriptions, staff, teachers, announcements, reports, posts] =
++  const [catalog, requests, subscriptions, staff, teachers, announcements, reports, posts, marks, imports] =
+     await Promise.all([
+       readCatalog(db),
+       rows(db, 'SELECT * FROM registration_requests ORDER BY created_at DESC'),
+@@ -12,6 +12,8 @@ export async function readDashboard(db) {
+       rows(db, 'SELECT * FROM announcements ORDER BY created_at DESC'),
+       rows(db, 'SELECT * FROM community_reports ORDER BY created_at DESC'),
+       rows(db, 'SELECT * FROM community_posts ORDER BY created_at DESC'),
++      rows(db, 'SELECT * FROM marks ORDER BY date DESC, created_at DESC'),
++      rows(db, 'SELECT import_json FROM mark_imports ORDER BY imported_at'),
+     ])
+   return {
+     catalog,
+@@ -86,9 +88,20 @@ export async function readDashboard(db) {
+       createdAt: row.created_at,
+       hiddenAt: row.hidden_at,
+     })),
++    marks: marks.map((row) => ({
++      id: row.id,
++      subscriptionId: row.subscription_id,
++      subject: row.subject,
++      exam: row.exam,
++      term: row.term,
++      score: row.score,
++      maxScore: row.max_score,
++      date: row.date,
++      batchId: row.batch_id,
++      createdAt: row.created_at,
++    })),
++    imports: imports.map((row) => parse(row.import_json, {})),
+     // Not migrated to D1 yet.
+-    marks: [],
+-    imports: [],
+     rewards: emptyRewards(),
+   }
+ }
+diff --git a/worker/src/enrollment.js b/worker/src/enrollment.js
+new file mode 100644
+index 0000000..64f22f6
+--- /dev/null
++++ b/worker/src/enrollment.js
+@@ -0,0 +1,35 @@
++// Same rules as server/admin-api.js.
++function normalizedEnrollmentLabel(value) {
++  return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ar')
++}
++
++export function isEnrolledForMark(subscription, requests, grade, subject) {
++  const registration = requests.find((item) => item.id === subscription.requestId)
++  const storedGradeId = subscription.gradeId ?? registration?.gradeId
++  const gradeId = Number(storedGradeId)
++  const gradeLabels = [grade.name, grade.title].map(normalizedEnrollmentLabel)
++  const subscriptionGrade = normalizedEnrollmentLabel(subscription.grade)
++  const registrationGrade = normalizedEnrollmentLabel(registration?.gradeTitle)
++  const hasGradeId = storedGradeId !== undefined && storedGradeId !== null && Number.isInteger(gradeId)
++  const matchesGrade = hasGradeId
++    ? gradeId === grade.id
++    : gradeLabels.includes(subscriptionGrade) || gradeLabels.includes(registrationGrade)
++  if (!matchesGrade) return false
++
++  const subjectIds = [
++    ...(Array.isArray(subscription.subjectIds) ? subscription.subjectIds : []),
++    ...(Array.isArray(registration?.subjectIds) ? registration.subjectIds : []),
++  ]
++  const subjectNames = [
++    ...(Array.isArray(subscription.subjectNames) ? subscription.subjectNames : []),
++    ...(Array.isArray(registration?.subjectNames) ? registration.subjectNames : []),
++  ].map(normalizedEnrollmentLabel)
++  if (!subjectIds.length && !subjectNames.length) return true
++  return subjectIds.includes(subject.id) || subjectNames.includes(normalizedEnrollmentLabel(subject.name))
++}
++
++export function isValidDate(value) {
++  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
++  const date = new Date(`${value}T00:00:00.000Z`)
++  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
++}
+diff --git a/worker/src/index.js b/worker/src/index.js
+index 84fc973..19fa450 100644
+--- a/worker/src/index.js
++++ b/worker/src/index.js
+@@ -4,6 +4,7 @@ import { handleAuthRoute } from './routes/auth.js'
+ import { handleCommunityRoute } from './routes/community.js'
+ import { handleSubscriptionRoute } from './routes/subscriptions.js'
+ import { handleAnnouncementRoute } from './routes/announcements.js'
++import { handleRecordRoute } from './routes/records.js'
+ import { handleCatalogRoute } from './routes/catalog.js'
+ import { ImportValidationError, importD1Bundle } from './db/import.js'
+ 
+@@ -75,6 +76,9 @@ export default {
+     const announcementResponse = await handleAnnouncementRoute(request, env)
+     if (announcementResponse) return announcementResponse
+ 
++    const recordResponse = await handleRecordRoute(request, env)
++    if (recordResponse) return recordResponse
++
+     const authResponse = await handleAuthRoute(request, env)
+     if (authResponse) return authResponse
+ 
+diff --git a/worker/src/routes/records.js b/worker/src/routes/records.js
+new file mode 100644
+index 0000000..5767967
+--- /dev/null
++++ b/worker/src/routes/records.js
+@@ -0,0 +1,219 @@
++import { cookieCsrfIsValid, getRequestToken } from '../auth/request.js'
++import { findSession, revokeSession } from '../auth/sessions.js'
++import { readCatalog } from '../db/catalog.js'
++import { isEnrolledForMark, isValidDate } from '../enrollment.js'
++import { jsonResponse } from '../security.js'
++
++const attendanceStatuses = new Set(['present', 'absent', 'late', 'excused'])
++const adminPaths = new Set([
++  'GET /api/admin/attendance',
++  'POST /api/admin/attendance',
++  'GET /api/admin/marks/roster',
++  'POST /api/admin/marks/entry',
++])
++
++export async function handleRecordRoute(request, env) {
++  const url = new URL(request.url)
++  const route = `${request.method} ${url.pathname}`
++  if (route === 'GET /api/marks') return studentMarks(request, env)
++  if (!adminPaths.has(route)) return null
++
++  // Administrators only for now; staff and teacher access is not migrated yet.
++  const session = await findSession(env, getRequestToken(request, ['elite_admin_session']))
++  if (session?.role !== 'admin') return fail(request, env, 'سجّل الدخول إلى لوحة الإدارة.', 401)
++  if (request.method === 'POST' && !cookieCsrfIsValid(request, env)) {
++    return fail(request, env, 'تعذر التحقق من مصدر الطلب.', 403)
++  }
++
++  let payload
++  if (request.method === 'POST') {
++    const body = await request.text()
++    if (new TextEncoder().encode(body).length > 1_000_000) {
++      return fail(request, env, 'حجم الطلب أكبر من المسموح.', 413)
++    }
++    try {
++      payload = JSON.parse(body)
++    } catch {
++      return fail(request, env, 'صيغة الطلب غير صحيحة.', 400)
++    }
++  } else {
++    payload = Object.fromEntries(url.searchParams)
++  }
++
++  const gradeId = Number(payload?.gradeId)
++  const subjectId = typeof payload?.subjectId === 'string' ? payload.subjectId : ''
++  if (!Number.isInteger(gradeId) || gradeId < 1 || !/^[A-Za-z0-9_-]{1,24}$/.test(subjectId)) {
++    return fail(request, env, 'اختر صفاً ومادة صالحين.', 400)
++  }
++  const catalog = await readCatalog(env.DB)
++  const grade = catalog.grades.find((item) => item.id === gradeId)
++  const subject = grade?.subjects.find((item) => item.id === subjectId)
++  if (!grade || !subject) return fail(request, env, 'الصف أو المادة غير موجودين.', 404)
++  const students = await classRoster(env.DB, grade, subject)
++  const context = { request, env, payload, grade, subject, students }
++
++  if (route === 'GET /api/admin/marks/roster') return jsonResponse(request, env, { items: students })
++  if (url.pathname === '/api/admin/marks/entry') return saveMarks(context)
++  if (!isValidDate(payload.date)) return fail(request, env, 'اختر تاريخاً صالحاً.', 400)
++  return request.method === 'GET' ? readAttendance(context) : saveAttendance(context)
++}
++
++async function classRoster(db, grade, subject) {
++  const [subscriptions, requests] = await Promise.all([
++    db.prepare('SELECT * FROM subscriptions WHERE active = 1').all(),
++    db.prepare('SELECT id, grade_id, grade_title, subject_ids_json, subject_names_json FROM registration_requests').all(),
++  ])
++  const registrations = requests.results.map((row) => ({
++    id: row.id,
++    gradeId: row.grade_id,
++    gradeTitle: row.grade_title,
++    subjectIds: JSON.parse(row.subject_ids_json),
++    subjectNames: JSON.parse(row.subject_names_json),
++  }))
++  return subscriptions.results
++    .filter((row) => isEnrolledForMark({
++      requestId: row.request_id,
++      gradeId: row.grade_id,
++      grade: row.grade,
++      subjectIds: JSON.parse(row.subject_ids_json),
++      subjectNames: JSON.parse(row.subject_names_json),
++    }, registrations, grade, subject))
++    .map((row) => ({
++      id: row.id,
++      studentName: String(row.student_name ?? 'طالب').slice(0, 100),
++      grade: String(row.grade ?? grade.title).slice(0, 100),
++    }))
++    .sort((left, right) => left.studentName.localeCompare(right.studentName, 'ar'))
++}
++
++async function readAttendance({ request, env, payload, grade, subject, students }) {
++  const { results } = await env.DB.prepare(
++    'SELECT * FROM attendance_records WHERE date = ? AND grade_id = ? AND subject_id = ?',
++  ).bind(payload.date, grade.id, subject.id).all()
++  const enrolled = new Set(students.map((student) => student.id))
++  return jsonResponse(request, env, {
++    students,
++    records: results.filter((row) => enrolled.has(row.student_id)).map((row) => ({
++      id: `${row.date}:${row.grade_id}:${row.subject_id}:${row.student_id}`,
++      date: row.date,
++      gradeId: row.grade_id,
++      subjectId: row.subject_id,
++      studentId: row.student_id,
++      studentName: row.student_name,
++      status: row.status,
++      updatedAt: row.updated_at,
++    })),
++  })
++}
++
++async function saveAttendance({ request, env, payload, grade, subject, students }) {
++  const { date, entries } = payload
++  if (!Array.isArray(entries) || entries.length < 1 || entries.length > 5000) {
++    return fail(request, env, 'تحقق من قائمة الحضور.', 400)
++  }
++  const byId = new Map(students.map((student) => [student.id, student]))
++  const seen = new Set()
++  for (const entry of entries) {
++    if (!byId.has(entry?.studentId) || seen.has(entry.studentId) || !attendanceStatuses.has(entry.status)) {
++      return fail(request, env, 'إحدى سجلات الحضور غير صالحة أو الطالب غير مسجل في المادة.', 400)
++    }
++    seen.add(entry.studentId)
++  }
++  const updatedAt = new Date().toISOString()
++  await env.DB.batch(entries.map((entry) => env.DB.prepare(`
++    INSERT INTO attendance_records
++      (date, grade_id, subject_id, student_id, grade_title, subject, student_name, status, recorded_by, updated_at)
++    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'admin', ?)
++    ON CONFLICT(date, grade_id, subject_id, student_id)
++    DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
++  `).bind(date, grade.id, subject.id, entry.studentId, grade.title, subject.name,
++    byId.get(entry.studentId).studentName, entry.status, updatedAt)))
++  return jsonResponse(request, env, { saved: entries.length })
++}
++
++async function saveMarks({ request, env, payload, grade, subject, students }) {
++  const exam = typeof payload.exam === 'string' ? payload.exam.trim() : ''
++  const term = typeof payload.term === 'string' ? payload.term.trim() : ''
++  const maxScore = Number(payload.maxScore)
++  const { date, entries } = payload
++  if (!exam || exam.length > 120 || !term || term.length > 120 || !isValidDate(date) ||
++      !Number.isFinite(maxScore) || maxScore <= 0 || maxScore > 100000 ||
++      !Array.isArray(entries) || entries.length < 1 || entries.length > 5000) {
++    return fail(request, env, 'تحقق من الاختبار والفصل والتاريخ والدرجات المدخلة.', 400)
++  }
++  const enrolled = new Set(students.map((student) => student.id))
++  const seen = new Set()
++  const scores = []
++  for (const entry of entries) {
++    const value = entry?.score
++    const hasScore = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')
++    const score = hasScore ? Number(value) : Number.NaN
++    if (!enrolled.has(entry?.subscriptionId) || seen.has(entry.subscriptionId) ||
++        !Number.isFinite(score) || score < 0 || score > maxScore) {
++      return fail(request, env, 'إحدى العلامات غير صالحة أو أن الطالب غير مسجل في هذه المادة.', 400)
++    }
++    seen.add(entry.subscriptionId)
++    scores.push({ subscriptionId: entry.subscriptionId, score })
++  }
++
++  const existing = await env.DB.prepare(
++    'SELECT subscription_id FROM marks WHERE subject = ? AND exam = ? AND term = ?',
++  ).bind(subject.name, exam, term).all()
++  const replacedCount = existing.results.filter((row) => seen.has(row.subscription_id)).length
++  const batchId = crypto.randomUUID()
++  const importedAt = new Date().toISOString()
++  const statements = scores.flatMap(({ subscriptionId, score }) => [
++    env.DB.prepare(`
++      INSERT INTO marks
++        (subscription_id, subject, exam, term, id, score, max_score, date, batch_id, created_at)
++      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
++      ON CONFLICT(subscription_id, subject, exam, term) DO UPDATE SET
++        score = excluded.score, max_score = excluded.max_score, date = excluded.date,
++        batch_id = excluded.batch_id, created_at = excluded.created_at
++    `).bind(subscriptionId, subject.name, exam, term, crypto.randomUUID(), score, maxScore, date,
++      batchId, importedAt),
++    env.DB.prepare(`
++      INSERT INTO notifications (id, subscription_id, type, reference_id, text, created_at)
++      VALUES (?, ?, 'marks', ?, 'نُشرت علامات جديدة في ملفك الدراسي.', ?)
++    `).bind(crypto.randomUUID(), subscriptionId, batchId, importedAt),
++  ])
++  const importId = crypto.randomUUID()
++  statements.push(env.DB.prepare('INSERT INTO mark_imports (id, imported_at, import_json) VALUES (?, ?, ?)')
++    .bind(importId, importedAt, JSON.stringify({
++      id: importId, source: 'manual', batchId, gradeId: grade.id, gradeTitle: grade.title,
++      subjectId: subject.id, subject: subject.name, exam, term, rowCount: scores.length,
++      replacedCount, importedByAdminId: 'web-admin', importedAt,
++    })))
++  await env.DB.batch(statements)
++  return jsonResponse(request, env, { count: scores.length, replacedCount, batchId })
++}
++
++async function studentMarks(request, env) {
++  const token = getRequestToken(request, ['elite_student_session'])
++  const session = await findSession(env, token)
++  if (session?.role !== 'student') return fail(request, env, 'سجّل الدخول للمتابعة.', 401)
++  const active = await env.DB.prepare('SELECT id FROM subscriptions WHERE id = ? AND active = 1')
++    .bind(session.principalId).first()
++  if (!active) {
++    await revokeSession(env, token)
++    return fail(request, env, 'الاشتراك غير فعال.', 403)
++  }
++  const { results } = await env.DB.prepare(
++    'SELECT * FROM marks WHERE subscription_id = ? ORDER BY date DESC, created_at DESC',
++  ).bind(session.principalId).all()
++  return jsonResponse(request, env, {
++    items: results.map((row) => ({
++      id: row.id,
++      subject: row.subject,
++      exam: row.exam,
++      term: row.term,
++      score: row.score,
++      maxScore: row.max_score,
++      date: row.date,
++    })),
++  })
++}
++
++function fail(request, env, error, status) {
++  return jsonResponse(request, env, { error }, status)
++}

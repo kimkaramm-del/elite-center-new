@@ -1,0 +1,636 @@
+diff --git a/scripts/catalog-seed-sql.mjs b/scripts/catalog-seed-sql.mjs
+new file mode 100644
+index 0000000..0ea0649
+--- /dev/null
++++ b/scripts/catalog-seed-sql.mjs
+@@ -0,0 +1,31 @@
++#!/usr/bin/env node
++// Prints SQL that loads the public starter catalog (server/catalog.json) into an empty D1 database.
++// Existing rows are left untouched. Contains no student data.
++import { readFileSync } from 'node:fs'
++
++const catalog = JSON.parse(readFileSync(new URL('../server/catalog.json', import.meta.url), 'utf8'))
++const { settings = {}, grades = [], news = [], digitalCourses: _ignored, ...root } = catalog
++
++const quote = (value) => typeof value === 'number'
++  ? String(value)
++  : `'${String(value).replaceAll("'", "''")}'`
++const insert = (table, row) => console.log(
++  `INSERT OR IGNORE INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(quote).join(', ')});`,
++)
++
++insert('catalog_settings', { id: 1, settings_json: JSON.stringify(settings), root_json: JSON.stringify(root) })
++grades.forEach(({ id, name, title, stage, schedule = [], subjects = [], ...extra }, position) => {
++  insert('catalog_grades', {
++    id, name, title, stage, position,
++    schedule_json: JSON.stringify(schedule), extra_json: JSON.stringify(extra),
++  })
++  subjects.forEach(({ id: subjectId, name: subjectName, teachers = [], price, currency, ...rest }, index) => {
++    insert('catalog_subjects', {
++      grade_id: id, id: subjectId, name: subjectName, teachers_json: JSON.stringify(teachers),
++      price, currency, position: index, extra_json: JSON.stringify(rest),
++    })
++  })
++})
++news.forEach((item, position) => {
++  insert('news_items', { id: item.id, position, item_json: JSON.stringify(item) })
++})
+diff --git a/scripts/compare-d1-source.mjs b/scripts/compare-d1-source.mjs
+index e8ac2d5..8c027a7 100644
+--- a/scripts/compare-d1-source.mjs
++++ b/scripts/compare-d1-source.mjs
+@@ -11,12 +11,17 @@ Compares exported entity IDs and relationships without printing row contents.
+ 
+ const idFields = {
+   announcements: 'id',
++  catalog_grades: 'id',
++  catalog_settings: 'id',
++  catalog_subjects: 'key',
+   community_bookmarks: 'id',
+   community_comments: 'id',
+   community_posts: 'id',
+   community_reactions: 'id',
+   community_reports: 'id',
+   firebase_student_links: 'firebase_uid',
++  news_items: 'id',
++  news_reactions: 'id',
+   notifications: 'id',
+   registration_requests: 'id',
+   staff_accounts: 'id',
+@@ -58,8 +63,11 @@ async function main() {
+   const differences = []
+ 
+   for (const name of entityNames) {
+-    const sourceRows = source.entities[name] ?? []
+-    const targetRows = target.entities[name] ?? []
++    const withKey = (rows) => name === 'catalog_subjects'
++      ? rows.map((row) => ({ ...row, key: `${row.grade_id}:${row.id}` }))
++      : rows
++    const sourceRows = withKey(source.entities[name] ?? [])
++    const targetRows = withKey(target.entities[name] ?? [])
+     const field = idFields[name]
+     sourceCounts[name] = sourceRows.length
+     targetCounts[name] = targetRows.length
+diff --git a/scripts/d1-source-format.mjs b/scripts/d1-source-format.mjs
+index cf6837a..2462ce3 100644
+--- a/scripts/d1-source-format.mjs
++++ b/scripts/d1-source-format.mjs
+@@ -3,7 +3,7 @@ import { readFile, realpath } from 'node:fs/promises'
+ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+ 
+ export const EXPORT_FORMAT = 'elite-center-d1-export'
+-export const EXPORT_VERSION = 1
++export const EXPORT_VERSION = 2
+ 
+ export const ENTITY_NAMES = [
+   'announcements',
+diff --git a/scripts/export-d1-source.mjs b/scripts/export-d1-source.mjs
+index aae75be..f9770ed 100644
+--- a/scripts/export-d1-source.mjs
++++ b/scripts/export-d1-source.mjs
+@@ -289,12 +289,18 @@ async function normalizeSource(stored, photoRoot) {
+       item_json: stableStringify(item).trim(),
+     })),
+     news_reactions: Object.entries(objectValue(stored.newsReactions?.reactions))
+-      .flatMap(([newsId, emails]) => arrayValue(emails).map((email) => ({
+-        id: stableId('news-reaction', newsId, email),
+-        news_id: requireString(newsId, 'News item ID'),
+-        subscription_id: subscriptionsByEmail.get(normalizeEmail(email))?.id ??
+-          stableId('news-reaction', newsId, email),
+-      }))),
++      .flatMap(([newsId, emails]) => arrayValue(emails).map((email) => {
++        const owners = subscriptions.filter((item) => normalizeEmail(item.email) === normalizeEmail(email))
++        if (owners.length !== 1) {
++          throw new Error('A news reaction does not resolve to exactly one subscription.')
++        }
++        return {
++          id: stableId('news-reaction', newsId, owners[0].id),
++          news_id: requireString(newsId, 'News item ID'),
++          subscription_id: owners[0].id,
++          created_at: null,
++        }
++      })),
+     notifications: arrayValue(community.notifications).map((item) => ({
+       id: requireString(item.id, 'Notification ID'),
+       subscription_id: requireString(item.subscriptionId, 'Notification owner'),
+@@ -422,7 +428,7 @@ function entityKey(name, row) {
+     community_reports: 'id',
+     firebase_student_links: 'firebase_uid',
+     news_items: 'id',
+-    news_reactions: 'news_id',
++    news_reactions: 'id',
+     notifications: 'id',
+     registration_requests: 'id',
+     staff_accounts: 'id',
+diff --git a/tests/d1-migration.test.js b/tests/d1-migration.test.js
+index cdff45d..7474878 100644
+--- a/tests/d1-migration.test.js
++++ b/tests/d1-migration.test.js
+@@ -527,3 +527,33 @@ function createD1Adapter(database, { failOnBatch = null } = {}) {
+     },
+   }
+ }
++
++test('imports repeated subject IDs and news reactions twice without duplicates', async (t) => {
++  const source = structuredClone(fixtureSource)
++  const grade = (id) => ({
++    id, name: `Grade ${id}`, title: `Grade ${id}`, stage: 'Synthetic',
++    subjects: [{ id: 'ar', name: 'Arabic', teachers: [], price: 20, currency: '$' }],
++  })
++  source.catalog = { settings: {}, grades: [grade(8), grade(9)], news: [{ id: 'news-one', title: 'News' }] }
++  source.newsReactions = { reactions: { 'news-one': ['student-a@example.test'] } }
++  const exported = exportFixture(t, createTemporaryDirectory(t), source)
++  const bundle = withoutPhotos(readBundle(exported.manifestPath))
++
++  const database = new Database(':memory:')
++  t.after(() => database.close())
++  database.pragma('foreign_keys = ON')
++  for (const name of ['0001_auth_feed', '0002_catalog_news']) {
++    database.exec(readFileSync(resolve(projectDirectory, `worker/migrations/${name}.sql`), 'utf8'))
++  }
++  const adapter = {
++    prepare: (sql) => ({ bind: (...values) => ({ run: () => database.prepare(sql).run(...values) }) }),
++    batch: async (statements) => database.transaction(() => statements.map((item) => item.run()))(),
++  }
++  await importModule.importD1Bundle(adapter, bundle)
++  await importModule.importD1Bundle(adapter, bundle)
++
++  const count = (table) => database.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get().total
++  assert.equal(count('catalog_subjects'), 2)
++  assert.equal(count('news_reactions'), 1)
++  assert.deepEqual(database.pragma('foreign_key_check'), [])
++})
+diff --git a/tests/worker-catalog.test.js b/tests/worker-catalog.test.js
+new file mode 100644
+index 0000000..79d014b
+--- /dev/null
++++ b/tests/worker-catalog.test.js
+@@ -0,0 +1,71 @@
++import assert from 'node:assert/strict'
++import { execFileSync } from 'node:child_process'
++import { readFileSync } from 'node:fs'
++import { test } from 'node:test'
++import Database from 'better-sqlite3'
++import worker from '../worker/src/index.js'
++import { createSession } from '../worker/src/auth/sessions.js'
++
++const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
++
++test('serves the seeded catalog exactly as stored, and the seed file is current', async () => {
++  const { env } = createEnv()
++  const seed = execFileSync(process.execPath, ['scripts/catalog-seed-sql.mjs'], { encoding: 'utf8' })
++  assert.equal(read('../worker/seed/catalog.sql'), seed)
++  env.raw.exec(seed)
++  env.raw.exec(seed)
++
++  const response = await worker.fetch(new Request('https://worker.test/api/catalog'), env)
++  assert.equal(response.status, 200)
++  const expected = JSON.parse(read('../server/catalog.json'))
++  delete expected.digitalCourses
++  for (const grade of expected.grades) grade.schedule ??= []
++  assert.deepEqual(await response.json(), expected)
++})
++
++test('keeps news reactions per active student', async () => {
++  const { env } = createEnv()
++  env.raw.prepare('INSERT INTO news_items (id, position, item_json) VALUES (?, 0, ?)')
++    .run('news-one', JSON.stringify({ id: 'news-one', title: 'Synthetic' }))
++  for (const id of ['a', 'b']) {
++    env.raw.prepare('INSERT INTO subscriptions (id, student_name, active) VALUES (?, ?, 1)').run(id, id)
++    await createSession(env, { principalId: id, role: 'student', token: `student-${id}-session-token`, lifetimeSeconds: 3600 })
++  }
++  const call = (path, id, method = 'GET', headers) => worker.fetch(new Request(`https://worker.test${path}`, {
++    method,
++    headers: headers ?? (id ? { authorization: `Bearer student-${id}-session-token` } : {}),
++  }), env)
++  const first = async (id) => (await (await call('/api/news', id)).json()).items[0]
++  const path = '/api/news/news-one/reaction'
++
++  assert.deepEqual(await (await call(path, 'a', 'POST')).json(), { isLiked: true, reactionCount: 1 })
++  assert.equal((await first('a')).isLiked, true)
++  assert.equal((await first('b')).isLiked, false)
++  assert.equal((await first(null)).reactionCount, 1)
++  assert.deepEqual(await (await call(path, 'a', 'POST')).json(), { isLiked: false, reactionCount: 0 })
++  assert.equal((await call(path, null, 'POST')).status, 401)
++  assert.equal((await call('/api/news/missing/reaction', 'a', 'POST')).status, 404)
++  assert.equal((await call(path, 'a', 'POST', { cookie: 'elite_student_session=student-a-session-token' })).status, 403)
++  env.raw.prepare("UPDATE subscriptions SET active = 0 WHERE id = 'b'").run()
++  assert.equal((await call(path, 'b', 'POST')).status, 403)
++  assert.equal((await call(path, 'b', 'POST')).status, 401)
++})
++
++function createEnv() {
++  const raw = new Database(':memory:')
++  raw.pragma('foreign_keys = ON')
++  for (const name of ['0001_auth_feed', '0002_catalog_news']) raw.exec(read(`../worker/migrations/${name}.sql`))
++  const DB = {
++    prepare(sql) {
++      let values = []
++      const statement = {
++        bind: (...next) => { values = next.map((v) => typeof v === 'boolean' ? Number(v) : v); return statement },
++        first: async () => raw.prepare(sql).get(...values) ?? null,
++        all: async () => ({ results: raw.prepare(sql).all(...values) }),
++        run: async () => ({ meta: { changes: raw.prepare(sql).run(...values).changes } }),
++      }
++      return statement
++    },
++  }
++  return { env: { DB, raw } }
++}
+diff --git a/worker/seed/catalog.sql b/worker/seed/catalog.sql
+new file mode 100644
+index 0000000..ab5e5af
+--- /dev/null
++++ b/worker/seed/catalog.sql
+@@ -0,0 +1,43 @@
++INSERT OR IGNORE INTO catalog_settings (id, settings_json, root_json) VALUES (1, '{"centerName":"ELITE CENTER","tagline":"للتعلّم والإبداع","homeTitle":"اختر صفّك الدراسي","homeSubtitle":"مواد تعليمية ومدرسون متخصصون، بخيارات وأسعار واضحة.","contactText":"تحتاج مساعدة في الاختيار؟","contactPhone":"0939237217","contactTelegram":"","logoPath":"/elite-logo.webp","announcement":"","registrationOpen":true,"studyTips":[],"streakAttendanceTargetDays":7,"streakStudyTargetCount":3,"streakRewardSYP":0}', '{}');
++INSERT OR IGNORE INTO catalog_grades (id, name, title, stage, position, schedule_json, extra_json) VALUES (8, 'الثامن', 'الصف الثامن', 'المرحلة الإعدادية', 0, '[]', '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (8, 'ar', 'اللغة العربية', '[]', 20, '$', 0, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (8, 'en', 'اللغة الإنجليزية', '[]', 20, '$', 1, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (8, 'ma', 'الرياضيات', '[]', 25, '$', 2, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (8, 'sc', 'العلوم', '[]', 25, '$', 3, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (8, 'so', 'الاجتماعيات', '[]', 15, '$', 4, '{}');
++INSERT OR IGNORE INTO catalog_grades (id, name, title, stage, position, schedule_json, extra_json) VALUES (9, 'التاسع', 'الصف التاسع', 'المرحلة الإعدادية', 1, '[]', '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (9, 'ar', 'اللغة العربية', '[]', 25, '$', 0, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (9, 'en', 'اللغة الإنجليزية', '[]', 25, '$', 1, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (9, 'fr', 'اللغة الفرنسية', '[]', 20, '$', 2, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (9, 'ma', 'الرياضيات', '[]', 30, '$', 3, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (9, 'sc', 'العلوم', '[]', 30, '$', 4, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (9, 'so', 'الاجتماعيات', '[]', 20, '$', 5, '{}');
++INSERT OR IGNORE INTO catalog_grades (id, name, title, stage, position, schedule_json, extra_json) VALUES (10, 'العاشر', 'الصف العاشر', 'المرحلة الثانوية', 2, '[]', '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (10, 'ar', 'اللغة العربية', '[]', 25, '$', 0, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (10, 'en', 'اللغة الإنجليزية', '[]', 25, '$', 1, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (10, 'ma', 'الرياضيات', '[]', 35, '$', 2, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (10, 'ph', 'الفيزياء', '[]', 30, '$', 3, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (10, 'ch', 'الكيمياء', '[]', 30, '$', 4, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (10, 'bi', 'علوم الحياة', '[]', 30, '$', 5, '{}');
++INSERT OR IGNORE INTO catalog_grades (id, name, title, stage, position, schedule_json, extra_json) VALUES (11, 'الحادي عشر', 'الصف الحادي عشر', 'المرحلة الثانوية', 3, '[]', '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (11, 'ar', 'اللغة العربية', '[]', 30, '$', 0, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (11, 'en', 'اللغة الإنجليزية', '[]', 30, '$', 1, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (11, 'ma', 'الرياضيات', '[]', 40, '$', 2, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (11, 'ph', 'الفيزياء', '[]', 35, '$', 3, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (11, 'ch', 'الكيمياء', '[]', 35, '$', 4, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (11, 'bi', 'علوم الحياة', '[]', 35, '$', 5, '{}');
++INSERT OR IGNORE INTO catalog_grades (id, name, title, stage, position, schedule_json, extra_json) VALUES (12, 'البكالوريا العلمي', 'البكالوريا العلمي', 'المرحلة الثانوية', 4, '[]', '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (12, 'ar', 'اللغة العربية', '[]', 35, '$', 0, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (12, 'en', 'اللغة الإنجليزية', '[]', 35, '$', 1, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (12, 'ma', 'الرياضيات', '[]', 50, '$', 2, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (12, 'ph', 'الفيزياء', '[]', 40, '$', 3, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (12, 'ch', 'الكيمياء', '[]', 45, '$', 4, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (12, 'bi', 'علوم الحياة', '[]', 45, 'SYP', 5, '{}');
++INSERT OR IGNORE INTO catalog_grades (id, name, title, stage, position, schedule_json, extra_json) VALUES (13, 'البكالوريا الأدبي', 'البكالوريا الأدبي', 'المرحلة الثانوية', 5, '[]', '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (13, 'ar', 'اللغة العربية', '[]', 35, '$', 0, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (13, 'lit', 'الأدب والنصوص', '[]', 35, '$', 1, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (13, 'en', 'اللغة الإنجليزية', '[]', 35, '$', 2, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (13, 'fr', 'اللغة الفرنسية', '[]', 30, '$', 3, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (13, 'his', 'التاريخ', '[]', 35, '$', 4, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (13, 'geo', 'الجغرافيا', '[]', 35, '$', 5, '{}');
++INSERT OR IGNORE INTO catalog_subjects (grade_id, id, name, teachers_json, price, currency, position, extra_json) VALUES (13, 'phi', 'الفلسفة', '[]', 35, '$', 6, '{}');
+diff --git a/worker/src/auth/request.js b/worker/src/auth/request.js
+new file mode 100644
+index 0000000..4747f01
+--- /dev/null
++++ b/worker/src/auth/request.js
+@@ -0,0 +1,20 @@
++export function getRequestToken(request, cookieNames) {
++  const bearer = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1]
++  if (bearer) return bearer
++  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
++    const [name, ...value] = part.trim().split('=')
++    if (cookieNames.includes(name)) return value.join('=')
++  }
++  return ''
++}
++
++export function cookieCsrfIsValid(request, env) {
++  const hasCookieAuth = request.headers.has('cookie') &&
++    !request.headers.get('authorization')?.match(/^Bearer\s+\S+$/i)
++  if (!hasCookieAuth) return true
++  const origin = request.headers.get('origin')
++  const allowedOrigins = String(env.CORS_ORIGINS ?? '').split(',').map((item) => item.trim())
++  return request.headers.get('x-elite-csrf') === '1' &&
++    request.headers.get('sec-fetch-site') === 'same-origin' &&
++    Boolean(origin && allowedOrigins.includes(origin))
++}
+diff --git a/worker/src/db/catalog.js b/worker/src/db/catalog.js
+new file mode 100644
+index 0000000..c2ebfb8
+--- /dev/null
++++ b/worker/src/db/catalog.js
+@@ -0,0 +1,74 @@
++export async function readCatalog(db) {
++  const [settings, grades, subjects, news] = await Promise.all([
++    db.prepare('SELECT settings_json, root_json FROM catalog_settings WHERE id = 1').first(),
++    db.prepare('SELECT * FROM catalog_grades ORDER BY position, id').all(),
++    db.prepare('SELECT * FROM catalog_subjects ORDER BY grade_id, position, id').all(),
++    db.prepare('SELECT item_json FROM news_items ORDER BY position, id').all(),
++  ])
++  const catalog = {
++    ...JSON.parse(settings?.root_json ?? '{}'),
++    settings: JSON.parse(settings?.settings_json ?? '{}'),
++    grades: grades.results.map((grade) => ({
++      ...JSON.parse(grade.extra_json),
++      id: grade.id,
++      name: grade.name,
++      title: grade.title,
++      stage: grade.stage,
++      schedule: JSON.parse(grade.schedule_json),
++      subjects: subjects.results
++        .filter((subject) => subject.grade_id === grade.id)
++        .map((subject) => ({
++          ...JSON.parse(subject.extra_json),
++          id: subject.id,
++          name: subject.name,
++          teachers: JSON.parse(subject.teachers_json),
++          price: subject.price,
++          currency: subject.currency,
++        })),
++    })),
++    news: news.results.map((row) => JSON.parse(row.item_json)),
++  }
++  delete catalog.digitalCourses
++  return catalog
++}
++
++export async function listNews(db, subscriptionId = null) {
++  const { results } = await db.prepare(`
++    SELECT n.item_json,
++      COUNT(r.id) AS reaction_count,
++      COALESCE(MAX(r.subscription_id = ?), 0) AS is_liked
++    FROM news_items n
++    LEFT JOIN news_reactions r ON r.news_id = n.id
++    GROUP BY n.id
++    ORDER BY n.position, n.id
++  `).bind(subscriptionId).all()
++  return results.map((row) => ({
++    ...JSON.parse(row.item_json),
++    reactionCount: Number(row.reaction_count),
++    isLiked: Boolean(row.is_liked),
++  }))
++}
++
++export async function toggleNewsReaction(db, { newsId, subscriptionId, now }) {
++  const removed = await db.prepare(
++    'DELETE FROM news_reactions WHERE news_id = ? AND subscription_id = ?',
++  ).bind(newsId, subscriptionId).run()
++  const isLiked = !(removed.meta?.changes > 0)
++  if (isLiked) {
++    await db.prepare(`
++      INSERT OR IGNORE INTO news_reactions (id, news_id, subscription_id, created_at)
++      VALUES (?, ?, ?, ?)
++    `).bind(await reactionId(newsId, subscriptionId), newsId, subscriptionId, now).run()
++  }
++  const row = await db.prepare(
++    'SELECT COUNT(*) AS total FROM news_reactions WHERE news_id = ?',
++  ).bind(newsId).first()
++  return { isLiked, reactionCount: Number(row.total) }
++}
++
++// Must match the ID produced by scripts/export-d1-source.mjs so re-imports do not collide.
++async function reactionId(newsId, subscriptionId) {
++  const bytes = new TextEncoder().encode(['news-reaction', newsId, subscriptionId].join('\0'))
++  const digest = await crypto.subtle.digest('SHA-256', bytes)
++  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
++}
+diff --git a/worker/src/db/import.js b/worker/src/db/import.js
+index bb5f755..5af88b9 100644
+--- a/worker/src/db/import.js
++++ b/worker/src/db/import.js
+@@ -1,5 +1,5 @@
+ const format = 'elite-center-d1-export'
+-const version = 1
++const version = 2
+ const maxPhotoBytes = 1_500_000
+ const batchSize = 100
+ 
+@@ -13,7 +13,7 @@ const entityDefinitions = [
+   {
+     name: 'catalog_subjects',
+     table: 'catalog_subjects',
+-    key: 'id',
++    key: ['grade_id', 'id'],
+     columns: ['grade_id', 'id', 'name', 'teachers_json', 'price', 'currency', 'position', 'extra_json'],
+   },
+   {
+@@ -28,12 +28,6 @@ const entityDefinitions = [
+     key: 'id',
+     columns: ['id', 'position', 'item_json'],
+   },
+-  {
+-    name: 'news_reactions',
+-    table: 'news_reactions',
+-    key: 'id',
+-    columns: ['id', 'news_id', 'subscription_id', 'created_at'],
+-  },
+   {
+     name: 'registration_requests',
+     table: 'registration_requests',
+@@ -54,6 +48,12 @@ const entityDefinitions = [
+       'created_at', 'updated_at',
+     ],
+   },
++  {
++    name: 'news_reactions',
++    table: 'news_reactions',
++    key: 'id',
++    columns: ['id', 'news_id', 'subscription_id', 'created_at'],
++  },
+   {
+     name: 'student_profiles',
+     table: 'student_profiles',
+@@ -203,6 +203,15 @@ export function findRelationshipFailures(entities, photos = []) {
+     }
+     if (subscription.request_id) subscriptionRequestIds.add(subscription.request_id)
+   }
++  const newsIds = new Set(records('news_items').map(({ id }) => id))
++  for (const reaction of records('news_reactions')) {
++    if (!newsIds.has(reaction.news_id)) {
++      failures.push({ entity: 'news_reactions', id: reaction.id, relationship: 'news_id' })
++    }
++    if (!subscriptionIds.has(reaction.subscription_id)) {
++      failures.push({ entity: 'news_reactions', id: reaction.id, relationship: 'subscription_id' })
++    }
++  }
+   for (const profile of records('student_profiles')) {
+     if (!subscriptionIds.has(profile.subscription_id)) {
+       failures.push({ entity: 'student_profiles', id: profile.source_email ?? profile.subscription_id, relationship: 'subscription_id' })
+@@ -313,8 +322,9 @@ function validateBundle(bundle) {
+   for (const definition of entityDefinitions) {
+     const keys = new Set()
+     for (const record of bundle.entities[definition.name]) {
+-      const key = record?.[definition.key]
+-      if (typeof key !== 'string' || key.length === 0 || keys.has(key)) {
++      const parts = [definition.key].flat().map((column) => record?.[column])
++      const key = JSON.stringify(parts)
++      if (parts.some((part) => typeof part !== 'string' || part.length === 0) || keys.has(key)) {
+         throw new ImportValidationError('Export entity contains a missing or duplicate key.')
+       }
+       keys.add(key)
+@@ -326,10 +336,10 @@ async function executeBatches(database, definition, records) {
+   if (records.length === 0) return
+   const placeholders = definition.columns.map(() => '?').join(', ')
+   const updates = definition.columns
+-    .filter((column) => column !== definition.key)
++    .filter((column) => ![definition.key].flat().includes(column))
+     .map((column) => `${column} = excluded.${column}`)
+     .join(', ')
+-  const query = `INSERT INTO ${definition.table} (${definition.columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT(${definition.key}) DO UPDATE SET ${updates}`
++  const query = `INSERT INTO ${definition.table} (${definition.columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT(${[definition.key].flat().join(', ')}) DO UPDATE SET ${updates}`
+ 
+   for (let offset = 0; offset < records.length; offset += batchSize) {
+     const statements = records
+diff --git a/worker/src/index.js b/worker/src/index.js
+index 003aa5c..aaea23b 100644
+--- a/worker/src/index.js
++++ b/worker/src/index.js
+@@ -1,6 +1,7 @@
+ import { jsonResponse, notImplementedResponse, responseHeaders } from './security.js'
+ import { handleAuthRoute } from './routes/auth.js'
+ import { handleCommunityRoute } from './routes/community.js'
++import { handleCatalogRoute } from './routes/catalog.js'
+ import { ImportValidationError, importD1Bundle } from './db/import.js'
+ 
+ export default {
+@@ -68,6 +69,9 @@ export default {
+     const communityResponse = await handleCommunityRoute(request, env)
+     if (communityResponse) return communityResponse
+ 
++    const catalogResponse = await handleCatalogRoute(request, env)
++    if (catalogResponse) return catalogResponse
++
+     return notImplementedResponse(request, env)
+   },
+ }
+diff --git a/worker/src/routes/catalog.js b/worker/src/routes/catalog.js
+new file mode 100644
+index 0000000..39d47b0
+--- /dev/null
++++ b/worker/src/routes/catalog.js
+@@ -0,0 +1,69 @@
++import { cookieCsrfIsValid, getRequestToken } from '../auth/request.js'
++import { findSession, revokeSession } from '../auth/sessions.js'
++import { listNews, readCatalog, toggleNewsReaction } from '../db/catalog.js'
++import { jsonResponse } from '../security.js'
++
++export async function handleCatalogRoute(request, env) {
++  const { pathname } = new URL(request.url)
++  const reaction = request.method === 'POST' &&
++    pathname.match(/^\/api\/news\/([\w-]{1,100})\/reaction$/)
++
++  if (request.method === 'GET' && pathname === '/api/catalog') {
++    return guard(request, env, 'تعذر قراءة كتالوج المركز.', async () =>
++      jsonResponse(request, env, await readCatalog(env.DB)))
++  }
++  if (request.method === 'GET' && pathname === '/api/news') {
++    return guard(request, env, 'تعذر قراءة الأخبار.', async () => {
++      const session = await findSession(env, studentToken(request))
++      const viewer = session?.role === 'student' && await isActive(env.DB, session.principalId)
++        ? session.principalId
++        : null
++      return jsonResponse(request, env, { items: await listNews(env.DB, viewer) })
++    })
++  }
++  if (reaction) {
++    return guard(request, env, 'تعذر حفظ التفاعل.', () => react(request, env, reaction[1]))
++  }
++  return null
++}
++
++async function react(request, env, newsId) {
++  const token = studentToken(request)
++  const session = await findSession(env, token)
++  if (session?.role !== 'student') {
++    return jsonResponse(request, env, { error: 'سجّل الدخول للتفاعل مع الأخبار.' }, 401)
++  }
++  if (!cookieCsrfIsValid(request, env)) {
++    return jsonResponse(request, env, { error: 'Request origin could not be verified.' }, 403)
++  }
++  if (!await isActive(env.DB, session.principalId)) {
++    await revokeSession(env, token)
++    return jsonResponse(request, env, { error: 'الاشتراك غير فعال.' }, 403)
++  }
++  const item = await env.DB.prepare('SELECT id FROM news_items WHERE id = ?').bind(newsId).first()
++  if (!item) return jsonResponse(request, env, { error: 'الخبر غير موجود.' }, 404)
++  const result = await toggleNewsReaction(env.DB, {
++    newsId,
++    subscriptionId: session.principalId,
++    now: new Date(typeof env.now === 'function' ? env.now() : Date.now()).toISOString(),
++  })
++  return jsonResponse(request, env, result)
++}
++
++function studentToken(request) {
++  return getRequestToken(request, ['elite_student_session'])
++}
++
++async function isActive(db, subscriptionId) {
++  return Boolean(await db.prepare('SELECT id FROM subscriptions WHERE id = ? AND active = 1')
++    .bind(subscriptionId).first())
++}
++
++async function guard(request, env, message, action) {
++  try {
++    return await action()
++  } catch (error) {
++    console.error('Catalog route failed:', error.message)
++    return jsonResponse(request, env, { error: message }, 500)
++  }
++}
+diff --git a/worker/src/routes/community.js b/worker/src/routes/community.js
+index 2953cf8..732a568 100644
+--- a/worker/src/routes/community.js
++++ b/worker/src/routes/community.js
+@@ -9,6 +9,7 @@ import {
+ } from '../db/community.js'
+ import { findSession, revokeSession } from '../auth/sessions.js'
+ import { jsonResponse } from '../security.js'
++import { cookieCsrfIsValid, getRequestToken } from '../auth/request.js'
+ 
+ const postIdPattern = /^[\da-f-]{36}$/i
+ 
+@@ -227,7 +228,7 @@ async function handlePostRoute(request, env, postId, action, authenticated) {
+ }
+ 
+ async function adminModeration(request, env, reportMatch, postMatch) {
+-  const token = getToken(request, ['elite_admin_session'])
++  const token = getRequestToken(request, ['elite_admin_session'])
+   const session = await findSession(env, token)
+   if (session?.role !== 'admin') {
+     return jsonResponse(request, env, { error: 'Administrator session is required.' }, 401)
+@@ -283,7 +284,7 @@ async function adminModeration(request, env, reportMatch, postMatch) {
+ }
+ 
+ async function authenticateCommunity(request, env) {
+-  const token = getToken(request, ['elite_student_session'])
++  const token = getRequestToken(request, ['elite_student_session'])
+   const session = await findSession(env, token)
+   if (!session) {
+     return { response: jsonResponse(request, env, { error: 'Sign in to access the Community Feed.' }, 401) }
+@@ -422,27 +423,6 @@ async function readJsonBody(request, maximumBytes) {
+   return JSON.parse(new TextDecoder().decode(bytes))
+ }
+ 
+-function cookieCsrfIsValid(request, env) {
+-  const hasCookieAuth = request.headers.has('cookie') &&
+-    !request.headers.get('authorization')?.match(/^Bearer\s+\S+$/i)
+-  if (!hasCookieAuth) return true
+-  const origin = request.headers.get('origin')
+-  const allowedOrigins = String(env.CORS_ORIGINS ?? '').split(',').map((item) => item.trim())
+-  return request.headers.get('x-elite-csrf') === '1' &&
+-    request.headers.get('sec-fetch-site') === 'same-origin' &&
+-    Boolean(origin && allowedOrigins.includes(origin))
+-}
+-
+-function getToken(request, cookieNames) {
+-  const bearer = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1]
+-  if (bearer) return bearer
+-  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+-    const [name, ...value] = part.trim().split('=')
+-    if (cookieNames.includes(name)) return value.join('=')
+-  }
+-  return ''
+-}
+-
+ function parseJson(value, fallback) {
+   try {
+     const parsed = JSON.parse(value ?? '')

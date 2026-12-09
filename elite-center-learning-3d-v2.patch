@@ -1,0 +1,599 @@
+diff --git a/admin-panel/index.html b/admin-panel/index.html
+index 67ab7cf..3766513 100644
+--- a/admin-panel/index.html
++++ b/admin-panel/index.html
+@@ -33,6 +33,31 @@
+       </section>
+ 
+       <section id="dashboard" class="hidden">
++        <section class="dashboard-hero" aria-label="مساحة تعليمية وإدارية لمركز النخبة">
++          <div class="dashboard-hero__copy">
++            <p class="dashboard-hero__eyebrow">ELITE LEARNING SPACE</p>
++            <h2>كل إنجاز يبدأ بفكرة.</h2>
++            <p>منظومة واحدة لمتابعة الطلاب، وتنظيم المسارات الدراسية، وصناعة تجربة تعليمية أفضل.</p>
++            <div class="dashboard-hero__tags" aria-hidden="true">
++              <span>تعليم</span><span>متابعة</span><span>تميّز</span>
++            </div>
++          </div>
++          <div class="learning-art" aria-hidden="true">
++            <div class="learning-art__glow"></div>
++            <div class="learning-art__book">
++              <div class="learning-art__cover"></div>
++              <div class="learning-art__page learning-art__page--left"></div>
++              <div class="learning-art__page learning-art__page--right"></div>
++              <div class="learning-art__spine"></div>
++            </div>
++            <div class="learning-art__tile learning-art__tile--math">π</div>
++            <div class="learning-art__tile learning-art__tile--grade">A+</div>
++            <div class="learning-art__tile learning-art__tile--science">✦</div>
++            <div class="learning-art__pencil"></div>
++            <div class="learning-art__spark learning-art__spark--one"></div>
++            <div class="learning-art__spark learning-art__spark--two"></div>
++          </div>
++        </section>
+         <div id="summary" class="summary-grid"></div>
+         <nav class="tabs" aria-label="أقسام الإدارة">
+           <button class="tab active" data-view="requests" type="button">طلبات التسجيل</button>
+diff --git a/admin-panel/styles.css b/admin-panel/styles.css
+index cec0d39..370c02f 100644
+--- a/admin-panel/styles.css
++++ b/admin-panel/styles.css
+@@ -8,6 +8,228 @@
+ 
+ * { box-sizing: border-box; }
+ 
++/* Elite learning scene: lightweight CSS 3D, no remote assets or runtime libraries. */
++.dashboard-hero {
++  position: relative;
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(210px, .75fr);
++  align-items: center;
++  gap: 18px;
++  min-height: 194px;
++  margin-bottom: 18px;
++  padding: 22px 28px;
++  overflow: hidden;
++  isolation: isolate;
++  border: 1px solid rgba(193, 154, 61, .28);
++  border-radius: 22px;
++  color: #fffaf1;
++  background:
++    radial-gradient(ellipse at 12% 18%, rgba(201, 173, 131, .22), transparent 38%),
++    radial-gradient(ellipse at 88% 110%, rgba(166, 56, 83, .38), transparent 42%),
++    linear-gradient(118deg, #4f0a1e 0%, #68102a 56%, #401221 100%);
++  box-shadow: 0 16px 38px rgba(64, 18, 33, .13), inset 0 1px 0 rgba(255,255,255,.10);
++}
++.dashboard-hero::before,
++.dashboard-hero::after {
++  position: absolute;
++  z-index: -1;
++  content: "";
++  pointer-events: none;
++}
++.dashboard-hero::before {
++  inset: 0;
++  opacity: .16;
++  background-image: linear-gradient(rgba(242,230,211,.25) 1px, transparent 1px), linear-gradient(90deg, rgba(242,230,211,.25) 1px, transparent 1px);
++  background-size: 34px 34px;
++  mask-image: linear-gradient(115deg, transparent 8%, #000 72%);
++}
++.dashboard-hero::after {
++  width: 280px;
++  height: 280px;
++  inset-inline-end: -145px;
++  top: -190px;
++  border: 1px solid rgba(242,230,211,.20);
++  border-radius: 50%;
++  box-shadow: 0 0 0 24px rgba(242,230,211,.035), 0 0 0 52px rgba(242,230,211,.025);
++}
++.dashboard-hero__copy { position: relative; z-index: 1; max-width: 620px; }
++.dashboard-hero__eyebrow {
++  margin: 0 0 8px;
++  color: #e8cd91;
++  font-size: .72rem;
++  font-weight: 850;
++  letter-spacing: .16em;
++}
++.dashboard-hero__copy h2 {
++  margin: 0 0 8px;
++  color: #fffaf1;
++  font-size: clamp(1.35rem, 2.4vw, 2rem);
++  line-height: 1.35;
++}
++.dashboard-hero__copy > p:not(.dashboard-hero__eyebrow) {
++  max-width: 520px;
++  margin: 0;
++  color: rgba(255,250,241,.76);
++  font-size: .92rem;
++  line-height: 1.8;
++}
++.dashboard-hero__tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 13px; }
++.dashboard-hero__tags span {
++  padding: 5px 10px;
++  border: 1px solid rgba(242,230,211,.22);
++  border-radius: 999px;
++  color: #f2e6d3;
++  background: rgba(255,255,255,.075);
++  font-size: .75rem;
++  font-weight: 700;
++  backdrop-filter: blur(8px);
++}
++.learning-art {
++  position: relative;
++  width: min(100%, 270px);
++  height: 164px;
++  margin-inline: auto;
++  perspective: 900px;
++  transform-style: preserve-3d;
++}
++.learning-art__glow {
++  position: absolute;
++  width: 78%;
++  height: 42%;
++  left: 10%;
++  bottom: 3%;
++  border-radius: 50%;
++  background: rgba(201,173,131,.30);
++  filter: blur(24px);
++}
++.learning-art__book {
++  position: absolute;
++  left: 50%;
++  bottom: 15px;
++  width: 178px;
++  height: 105px;
++  transform: translateX(-50%) rotateX(57deg) rotateZ(-12deg);
++  transform-style: preserve-3d;
++  animation: learning-book-float 5.8s ease-in-out infinite;
++}
++.learning-art__cover {
++  position: absolute;
++  inset: 3px 0 -7px;
++  border: 1px solid rgba(242,230,211,.42);
++  border-radius: 13px;
++  background: linear-gradient(135deg, #a63853, #5a0b22 68%, #401221);
++  box-shadow: 0 18px 22px rgba(17,4,10,.26), inset 0 1px 0 rgba(255,255,255,.20);
++  transform: translateZ(-5px);
++}
++.learning-art__page {
++  position: absolute;
++  top: 0;
++  width: 50%;
++  height: 100%;
++  border: 1px solid rgba(193,154,61,.64);
++  background: repeating-linear-gradient(180deg, #fffaf0 0 8px, #e8ddcb 9px 10px, #fffaf0 11px 17px);
++  box-shadow: inset 0 -8px 12px rgba(64,18,33,.08), 0 3px 5px rgba(22,5,11,.16);
++}
++.learning-art__page--left {
++  left: 0;
++  border-radius: 13px 3px 3px 10px;
++  clip-path: polygon(0 10%, 100% 0, 100% 91%, 0 100%);
++  transform-origin: right center;
++  transform: rotateY(-17deg) skewY(4deg);
++}
++.learning-art__page--right {
++  right: 0;
++  border-radius: 3px 13px 10px 3px;
++  clip-path: polygon(0 0, 100% 10%, 100% 100%, 0 91%);
++  transform-origin: left center;
++  transform: rotateY(17deg) skewY(-4deg);
++}
++.learning-art__spine {
++  position: absolute;
++  top: 4px;
++  left: calc(50% - 1px);
++  width: 2px;
++  height: 94%;
++  border-radius: 3px;
++  background: linear-gradient(#f2e6d3, #c19a3d 55%, #8d632e);
++  box-shadow: 0 0 9px rgba(242,230,211,.65);
++  transform: translateZ(5px);
++}
++.learning-art__tile {
++  position: absolute;
++  display: grid;
++  place-items: center;
++  width: 40px;
++  height: 40px;
++  border: 1px solid rgba(255,255,255,.40);
++  border-radius: 12px;
++  color: #fff8e9;
++  background: linear-gradient(145deg, rgba(255,255,255,.22), rgba(255,255,255,.075));
++  box-shadow: 0 10px 22px rgba(17,4,10,.18), inset 0 1px 0 rgba(255,255,255,.24);
++  font-size: 1.1rem;
++  font-weight: 850;
++  backdrop-filter: blur(11px);
++  transform: translateZ(35px);
++}
++.learning-art__tile--math { left: 6%; top: 12%; color: #f0d7a2; transform: rotate(-11deg) translateZ(38px); animation: learning-tile-float 5.4s ease-in-out infinite; }
++.learning-art__tile--grade { right: 9%; top: 3%; color: #f3e5c6; transform: rotate(9deg) translateZ(55px); animation: learning-tile-float 5s ease-in-out -1.4s infinite; }
++.learning-art__tile--science { right: 3%; bottom: 17%; width: 30px; height: 30px; color: #b8dfc9; font-size: 1.25rem; animation: learning-tile-float 4.7s ease-in-out -.8s infinite; }
++.learning-art__pencil {
++  position: absolute;
++  right: 14%;
++  top: 33%;
++  width: 8px;
++  height: 78px;
++  border: 1px solid rgba(255,255,255,.4);
++  border-radius: 8px;
++  background: linear-gradient(90deg, #9e6d39, #f3d9a1 48%, #a66c36);
++  box-shadow: 0 8px 15px rgba(17,4,10,.24);
++  transform: rotate(31deg) translateZ(42px);
++}
++.learning-art__pencil::after {
++  position: absolute;
++  right: -1px;
++  bottom: -8px;
++  width: 6px;
++  height: 10px;
++  content: "";
++  background: #eacb94;
++  clip-path: polygon(0 0,100% 0,50% 100%);
++}
++.learning-art__spark {
++  position: absolute;
++  width: 5px;
++  height: 5px;
++  border-radius: 50%;
++  background: #f7e6bd;
++  box-shadow: 0 0 13px 4px rgba(247,230,189,.35);
++}
++.learning-art__spark--one { left: 27%; top: 5%; }
++.learning-art__spark--two { right: 26%; bottom: 5%; width: 4px; height: 4px; }
++@keyframes learning-book-float {
++  0%, 100% { transform: translate(-50%, 0) rotateX(57deg) rotateZ(-12deg); }
++  50% { transform: translate(-50%, -7px) rotateX(57deg) rotateZ(-10deg); }
++}
++@keyframes learning-tile-float {
++  0%, 100% { translate: 0 0; }
++  50% { translate: 0 -7px; }
++}
++@media (max-width: 640px) {
++  .dashboard-hero { grid-template-columns: minmax(0, 1fr) 145px; gap: 4px; padding: 18px 16px; }
++  .learning-art { width: 150px; height: 145px; transform: scale(.88); transform-origin: center; }
++  .learning-art__book { width: 154px; }
++  .dashboard-hero__copy > p:not(.dashboard-hero__eyebrow) { font-size: .82rem; }
++}
++@media (max-width: 470px) {
++  .dashboard-hero { grid-template-columns: 1fr; gap: 0; padding: 18px; }
++  .dashboard-hero__copy { max-width: none; }
++  .learning-art { width: 210px; height: 128px; margin: -2px auto -12px; transform: scale(.82); }
++}
++@media (prefers-reduced-motion: reduce) {
++  .learning-art__book,
++  .learning-art__tile { animation: none !important; }
++}
++
+ body { margin: 0; min-width: 320px; }
+ 
+ button, input, textarea { font: inherit; }
+diff --git a/flutter_app/lib/screens/home_screen.dart b/flutter_app/lib/screens/home_screen.dart
+index 332d1a0..010c727 100644
+--- a/flutter_app/lib/screens/home_screen.dart
++++ b/flutter_app/lib/screens/home_screen.dart
+@@ -1,3 +1,5 @@
++import 'dart:math' as math;
++
+ import 'package:material_ui/material_ui.dart';
+ import 'package:url_launcher/url_launcher.dart';
+ 
+@@ -538,48 +540,96 @@ class _WelcomeHeaderState extends State<_WelcomeHeader>
+                     ),
+                   ],
+                 ),
+-                const SizedBox(height: 24),
+-                Text(
+-                  widget.student == null
+-                      ? 'رحلتك التعليمية\nتبدأ بخطوة.'
+-                      : 'أهلاً بعودتك،\n${widget.student?['studentName'] ?? 'طالبنا العزيز'}',
+-                  maxLines: 2,
+-                  overflow: TextOverflow.ellipsis,
+-                  style: Theme.of(
+-                    context,
+-                  ).textTheme.headlineMedium?.copyWith(color: Colors.white),
+-                ),
+-                if (widget.student != null &&
+-                    widget.student!['performancePercentile'] is num) ...[
+-                  const SizedBox(height: 7),
+-                  DataPill(
+-                    icon: Icons.emoji_events_outlined,
+-                    label:
+-                        'أفَضَل من ${(widget.student!['performancePercentile'] as num).round()}٪ من طلاب الصف',
+-                    color: EliteColors.goldPale,
+-                  ),
+-                ],
+-                const SizedBox(height: 8),
+-                Text(
+-                  'اكتشف صفك وموادك، وتابع كل ما يساعدك على التقدم.',
+-                  style: Theme.of(
+-                    context,
+-                  ).textTheme.bodyMedium?.copyWith(color: Colors.white70),
+-                ),
+-                const SizedBox(height: 17),
+-                FilledButton.icon(
+-                  onPressed: widget.onOpenStudentArea,
+-                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
+-                  label: Text(
+-                    widget.student == null ? 'دخول الطالب' : 'مساحة الطالب',
+-                  ),
+-                  style: FilledButton.styleFrom(
+-                    backgroundColor: Colors.white,
+-                    foregroundColor: EliteColors.wine,
+-                    minimumSize: const Size(0, 44),
+-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+-                    textStyle: const TextStyle(fontWeight: FontWeight.w600),
+-                  ),
++                const SizedBox(height: 18),
++                LayoutBuilder(
++                  builder: (context, constraints) {
++                    final compact = constraints.maxWidth < 350;
++                    return Row(
++                      crossAxisAlignment: CrossAxisAlignment.center,
++                      children: [
++                        Expanded(
++                          child: Column(
++                            crossAxisAlignment: CrossAxisAlignment.start,
++                            children: [
++                              Text(
++                                widget.student == null
++                                    ? 'رحلتك التعليمية\nتبدأ بخطوة.'
++                                    : 'أهلاً بعودتك،\n${widget.student?['studentName'] ?? 'طالبنا العزيز'}',
++                                maxLines: 3,
++                                overflow: TextOverflow.ellipsis,
++                                style: Theme.of(context)
++                                    .textTheme
++                                    .headlineMedium
++                                    ?.copyWith(
++                                      color: Colors.white,
++                                      fontSize: compact ? 21 : 25,
++                                      height: 1.25,
++                                    ),
++                              ),
++                              if (widget.student != null &&
++                                  widget.student!['performancePercentile'] is num) ...[
++                                const SizedBox(height: 7),
++                                DataPill(
++                                  icon: Icons.emoji_events_outlined,
++                                  label:
++                                      'أفَضَل من ${(widget.student!['performancePercentile'] as num).round()}٪ من طلاب الصف',
++                                  color: EliteColors.goldPale,
++                                ),
++                              ],
++                              const SizedBox(height: 8),
++                              Text(
++                                'اكتشف صفك وموادك، وتابع كل ما يساعدك على التقدم.',
++                                style: Theme.of(context)
++                                    .textTheme
++                                    .bodyMedium
++                                    ?.copyWith(
++                                      color: Colors.white70,
++                                      fontSize: compact ? 11 : 12,
++                                    ),
++                              ),
++                              const SizedBox(height: 14),
++                              FilledButton.icon(
++                                onPressed: widget.onOpenStudentArea,
++                                icon: const Icon(Icons.arrow_back_rounded, size: 18),
++                                label: Text(
++                                  widget.student == null
++                                      ? 'دخول الطالب'
++                                      : 'مساحة الطالب',
++                                ),
++                                style: FilledButton.styleFrom(
++                                  backgroundColor: Colors.white,
++                                  foregroundColor: EliteColors.wine,
++                                  minimumSize: const Size(0, 44),
++                                  padding: const EdgeInsets.symmetric(horizontal: 14),
++                                  textStyle: const TextStyle(
++                                    fontWeight: FontWeight.w600,
++                                    fontSize: 13,
++                                  ),
++                                ),
++                              ),
++                            ],
++                          ),
++                        ),
++                        SizedBox(width: compact ? 2 : 7),
++                        SizedBox(
++                          width: compact ? 94 : 126,
++                          height: 142,
++                          child: ExcludeSemantics(
++                            child: AnimatedBuilder(
++                              animation: _gridController,
++                              builder: (context, _) => CustomPaint(
++                                painter: _LearningScenePainter(
++                                  progress: MediaQuery.disableAnimationsOf(context)
++                                      ? 0
++                                      : _gridController.value,
++                                ),
++                              ),
++                            ),
++                          ),
++                        ),
++                      ],
++                    );
++                  },
+                 ),
+               ],
+             ),
+@@ -650,6 +700,180 @@ class _ElectricalGridPainter extends CustomPainter {
+       oldDelegate.progress != progress;
+ }
+ 
++class _LearningScenePainter extends CustomPainter {
++  const _LearningScenePainter({required this.progress});
++
++  final double progress;
++
++  @override
++  void paint(Canvas canvas, Size size) {
++    final scaleX = size.width / 150;
++    final scaleY = size.height / 150;
++    canvas.save();
++    canvas.scale(scaleX, scaleY);
++
++    final drift = math.sin(progress * math.pi * 2) * 3.2;
++    final shadowPaint = Paint()
++      ..color = Colors.black.withValues(alpha: .22)
++      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9);
++    canvas.drawOval(
++      Rect.fromLTWH(12, 118 + drift * .2, 128, 19),
++      shadowPaint,
++    );
++
++    // Layered wine cover gives the open book a visible 3D base.
++    _polygon(canvas, const [
++      Offset(9, 70),
++      Offset(72, 81),
++      Offset(72, 132),
++      Offset(10, 118),
++    ], EliteColors.deepWine);
++    _polygon(canvas, const [
++      Offset(72, 81),
++      Offset(139, 67),
++      Offset(137, 116),
++      Offset(72, 132),
++    ], EliteColors.wine);
++
++    canvas.save();
++    canvas.translate(0, drift);
++    _polygon(canvas, const [
++      Offset(13, 61),
++      Offset(72, 73),
++      Offset(72, 121),
++      Offset(13, 108),
++    ], EliteColors.surface, shadow: true);
++    _polygon(canvas, const [
++      Offset(72, 73),
++      Offset(135, 59),
++      Offset(135, 108),
++      Offset(72, 121),
++    ], const Color(0xFFFFF8E9), shadow: true);
++
++    final pageLine = Paint()
++      ..color = EliteColors.gold.withValues(alpha: .45)
++      ..strokeWidth = 1;
++    for (var index = 0; index < 4; index++) {
++      final y = 81.0 + index * 8;
++      canvas.drawLine(Offset(23, y), Offset(64, y + 8), pageLine);
++      canvas.drawLine(Offset(81, y + 8), Offset(124, y), pageLine);
++    }
++    canvas.drawLine(
++      const Offset(72, 73),
++      const Offset(72, 121),
++      Paint()
++        ..color = EliteColors.gold
++        ..strokeWidth = 2.1,
++    );
++    canvas.restore();
++
++    // Floating study tiles.
++    _tile(canvas, const Rect.fromLTWH(8, 24, 34, 34), 'π', -0.13);
++    _tile(canvas, const Rect.fromLTWH(105, 13, 36, 34), 'A+', 0.10);
++    _tile(canvas, const Rect.fromLTWH(119, 88, 25, 25), '✦', 0.08, small: true);
++
++    // A slender golden pencil hovering above the pages.
++    canvas.save();
++    canvas.translate(111, 63 + drift * .45);
++    canvas.rotate(.48);
++    final pencilRect = RRect.fromRectAndRadius(
++      const Rect.fromLTWH(-4, -34, 8, 68),
++      const Radius.circular(4),
++    );
++    canvas.drawRRect(
++      pencilRect,
++      Paint()
++        ..shader = const LinearGradient(
++          colors: [Color(0xFF9A6B37), Color(0xFFF2D59A), Color(0xFFA36C39)],
++        ).createShader(const Rect.fromLTWH(-4, -34, 8, 68)),
++    );
++    _polygon(canvas, const [
++      Offset(-3.5, 33),
++      Offset(3.5, 33),
++      Offset(0, 42),
++    ], const Color(0xFFEAD2A8));
++    canvas.restore();
++
++    _spark(canvas, const Offset(52, 18), 2.2);
++    _spark(canvas, Offset(91, 126 + drift * .3), 1.8);
++    _spark(canvas, const Offset(18, 91), 1.5);
++    canvas.restore();
++  }
++
++  void _polygon(
++    Canvas canvas,
++    List<Offset> points,
++    Color color, {
++    bool shadow = false,
++  }) {
++    final path = Path()..moveTo(points.first.dx, points.first.dy);
++    for (final point in points.skip(1)) {
++      path.lineTo(point.dx, point.dy);
++    }
++    path.close();
++    final paint = Paint()..color = color;
++    if (shadow) canvas.drawShadow(path, Colors.black.withValues(alpha: .18), 5, true);
++    canvas.drawPath(path, paint);
++  }
++
++  void _tile(
++    Canvas canvas,
++    Rect rect,
++    String label,
++    double angle, {
++    bool small = false,
++  }) {
++    canvas.save();
++    canvas.translate(rect.center.dx, rect.center.dy);
++    canvas.rotate(angle);
++    final tile = RRect.fromRectAndRadius(
++      Rect.fromCenter(center: Offset.zero, width: rect.width, height: rect.height),
++      const Radius.circular(9),
++    );
++    canvas.drawRRect(
++      tile,
++      Paint()
++        ..color = Colors.white.withValues(alpha: .13)
++        ..style = PaintingStyle.fill,
++    );
++    canvas.drawRRect(
++      tile,
++      Paint()
++        ..color = EliteColors.goldPale.withValues(alpha: .62)
++        ..style = PaintingStyle.stroke
++        ..strokeWidth = 1,
++    );
++    final painter = TextPainter(
++      text: TextSpan(
++        text: label,
++        style: TextStyle(
++          color: small ? const Color(0xFFB8DFC9) : EliteColors.goldPale,
++          fontSize: small ? 13 : 17,
++          fontWeight: FontWeight.w800,
++        ),
++      ),
++      textDirection: TextDirection.ltr,
++    )..layout();
++    painter.paint(canvas, Offset(-painter.width / 2, -painter.height / 2));
++    canvas.restore();
++  }
++
++  void _spark(Canvas canvas, Offset position, double radius) {
++    canvas.drawCircle(
++      position,
++      radius * 2.2,
++      Paint()
++        ..color = EliteColors.goldPale.withValues(alpha: .16)
++        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
++    );
++    canvas.drawCircle(position, radius, Paint()..color = EliteColors.goldPale);
++  }
++
++  @override
++  bool shouldRepaint(covariant _LearningScenePainter oldDelegate) =>
++      oldDelegate.progress != progress;
++}
++
+ class _SystemStatus extends StatelessWidget {
+   const _SystemStatus({required this.label});
+ 

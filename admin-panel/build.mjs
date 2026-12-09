@@ -12,7 +12,7 @@ const config = resolveAdminBuildConfig(process.env)
 
 await rm(outputDirectory, { recursive: true, force: true })
 await mkdir(outputDirectory, { recursive: true })
-for (const file of ['index.html', 'styles.css', 'app.js']) {
+for (const file of ['index.html', 'styles.css', 'navigation.css', 'app.js']) {
   await cp(resolve(directory, file), resolve(outputDirectory, file))
 }
 const indexPath = resolve(outputDirectory, 'index.html')

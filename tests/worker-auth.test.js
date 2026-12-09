@@ -420,3 +420,26 @@ test('prevents concurrent approvals from creating duplicate subscriptions', asyn
     database.close()
   }
 })
+
+test('cookie CSRF matrix matches the legacy backend: every missing signal is rejected', async () => {
+  const { cookieCsrfIsValid } = await import('../worker/src/auth/request.js')
+  const env = { CORS_ORIGINS: 'https://admin.example.test' }
+  const good = {
+    cookie: 'elite_student_session=t',
+    origin: 'https://admin.example.test',
+    'sec-fetch-site': 'same-origin',
+    'x-elite-csrf': '1',
+  }
+  const check = (overrides) => {
+    const headers = { ...good, ...overrides }
+    for (const key of Object.keys(headers)) if (headers[key] === null) delete headers[key]
+    return cookieCsrfIsValid(new Request('https://worker.test/api/x', { method: 'POST', headers }), env)
+  }
+  assert.equal(check({}), true)
+  assert.equal(check({ origin: null, 'x-elite-csrf': null }), false)
+  assert.equal(check({ origin: null }), false)
+  assert.equal(check({ 'x-elite-csrf': null }), false)
+  assert.equal(check({ 'sec-fetch-site': 'cross-site' }), false)
+  assert.equal(check({ origin: 'https://evil.example.test' }), false)
+  assert.equal(check({ authorization: 'Bearer abc' , origin: null, 'x-elite-csrf': null }), true)
+})

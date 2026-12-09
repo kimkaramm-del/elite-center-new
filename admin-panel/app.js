@@ -19,6 +19,15 @@
     return currentRole === 'admin'
   }
 
+  function syncNavigation() {
+    document.querySelectorAll('.tab').forEach((tab) => {
+      const isActive = tab.dataset.view === activeView
+      tab.classList.toggle('active', isActive)
+      if (isActive) tab.setAttribute('aria-current', 'page')
+      else tab.removeAttribute('aria-current')
+    })
+  }
+
   function configureRole(role) {
     currentRole = role
     const allowedViews = {
@@ -30,8 +39,7 @@
       tab.classList.toggle('hidden', !allowedViews.includes(tab.dataset.view))
     })
     if (!allowedViews.includes(activeView)) activeView = allowedViews[0]
-    document.querySelectorAll('.tab').forEach((tab) =>
-      tab.classList.toggle('active', tab.dataset.view === activeView))
+    syncNavigation()
   }
 
   function showNotice(message, isError = false) {
@@ -317,8 +325,7 @@
       card.type = 'button'
       card.addEventListener('click', () => {
         activeView = target
-        document.querySelectorAll('.tab').forEach((tab) =>
-          tab.classList.toggle('active', tab.dataset.view === target))
+        syncNavigation()
         render()
       })
       const strong = element('strong', '0')
@@ -1974,7 +1981,7 @@
 
   document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => {
     activeView = tab.dataset.view
-    document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === tab))
+    syncNavigation()
     render()
   }))
 

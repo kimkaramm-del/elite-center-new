@@ -488,8 +488,10 @@ export function createAdminApi({
         response.setHeader('set-cookie', adminCookie(token, request))
         return jsonResponse(response, 200, { ok: true })
       } catch (error) {
-        return jsonResponse(response, error.message.includes('حجم الطلب') || error instanceof SyntaxError ? 400 : 500, {
-          error: error.message.includes('حجم الطلب') || error instanceof SyntaxError ? 'صيغة الطلب غير صحيحة.' : 'تعذر تسجيل الدخول إلى لوحة الإدارة.',
+        const tooLarge = error instanceof RangeError
+        const invalid = error instanceof SyntaxError
+        return jsonResponse(response, tooLarge ? 413 : invalid ? 400 : 500, {
+          error: tooLarge ? 'حجم الطلب أكبر من المسموح.' : invalid ? 'صيغة الطلب غير صحيحة.' : 'تعذر تسجيل الدخول إلى لوحة الإدارة.',
         })
       }
     }

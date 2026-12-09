@@ -1,0 +1,481 @@
+diff --git a/admin-panel/app.js b/admin-panel/app.js
+index ff64c17..980df47 100644
+--- a/admin-panel/app.js
++++ b/admin-panel/app.js
+@@ -19,6 +19,15 @@
+     return currentRole === 'admin'
+   }
+ 
++  function syncNavigation() {
++    document.querySelectorAll('.tab').forEach((tab) => {
++      const isActive = tab.dataset.view === activeView
++      tab.classList.toggle('active', isActive)
++      if (isActive) tab.setAttribute('aria-current', 'page')
++      else tab.removeAttribute('aria-current')
++    })
++  }
++
+   function configureRole(role) {
+     currentRole = role
+     const allowedViews = {
+@@ -30,8 +39,7 @@
+       tab.classList.toggle('hidden', !allowedViews.includes(tab.dataset.view))
+     })
+     if (!allowedViews.includes(activeView)) activeView = allowedViews[0]
+-    document.querySelectorAll('.tab').forEach((tab) =>
+-      tab.classList.toggle('active', tab.dataset.view === activeView))
++    syncNavigation()
+   }
+ 
+   function showNotice(message, isError = false) {
+@@ -317,8 +325,7 @@
+       card.type = 'button'
+       card.addEventListener('click', () => {
+         activeView = target
+-        document.querySelectorAll('.tab').forEach((tab) =>
+-          tab.classList.toggle('active', tab.dataset.view === target))
++        syncNavigation()
+         render()
+       })
+       const strong = element('strong', '0')
+@@ -1974,7 +1981,7 @@
+ 
+   document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => {
+     activeView = tab.dataset.view
+-    document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === tab))
++    syncNavigation()
+     render()
+   }))
+ 
+diff --git a/admin-panel/index.html b/admin-panel/index.html
+index 3766513..c08fe13 100644
+--- a/admin-panel/index.html
++++ b/admin-panel/index.html
+@@ -58,19 +58,69 @@
+             <div class="learning-art__spark learning-art__spark--two"></div>
+           </div>
+         </section>
+-        <div id="summary" class="summary-grid"></div>
+-        <nav class="tabs" aria-label="أقسام الإدارة">
+-          <button class="tab active" data-view="requests" type="button">طلبات التسجيل</button>
+-          <button class="tab" data-view="subscriptions" type="button">الاشتراكات</button>
+-          <button class="tab" data-view="teachers" type="button">الأساتذة</button>
+-          <button class="tab" data-view="announcements" type="button">الإعلانات</button>
+-          <button class="tab" data-view="moderation" type="button">المجتمع والبلاغات</button>
+-          <button class="tab" data-view="marks" type="button">العلامات</button>
+-          <button class="tab" data-view="attendance" type="button">الحضور</button>
+-          <button class="tab" data-view="rewards" type="button">المكافآت والرصيد</button>
+-          <button class="tab" data-view="catalog" type="button">محتوى التطبيق</button>
+-        </nav>
+-        <section id="view" class="panel view-panel" aria-live="polite"></section>
++        <div class="dashboard-layout">
++          <aside class="admin-sidebar" aria-label="التنقل الإداري">
++            <div class="sidebar-brand">
++              <span class="sidebar-emblem" aria-hidden="true">
++                <svg viewBox="0 0 40 40" fill="none">
++                  <path d="M7 10.5c5.1-1.6 9.5-.8 13 2.2v18c-3.5-3-7.9-3.8-13-2.2v-18Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
++                  <path d="M33 10.5c-5.1-1.6-9.5-.8-13 2.2v18c3.5-3 7.9-3.8 13-2.2v-18Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
++                  <path d="M20 13v17.5" stroke="currentColor" stroke-width="1.7"/>
++                  <path d="m14 7 6-3 6 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
++                </svg>
++              </span>
++              <span class="sidebar-brand-copy">
++                <span class="sidebar-kicker">ELITE CENTRE</span>
++                <strong>إدارة المركز</strong>
++                <span class="sidebar-caption">مساحة العمل الإدارية</span>
++              </span>
++            </div>
++            <p class="sidebar-section-label">القوائم الرئيسية</p>
++            <nav class="tabs admin-nav" aria-label="أقسام الإدارة">
++              <button class="tab active" data-view="requests" aria-current="page" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3.8h7l4 4V20H7a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8.5 12h7M8.5 16h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
++                <span class="nav-label">طلبات التسجيل</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++              <button class="tab" data-view="subscriptions" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5h16v11H4zM4 10.5h16M8 15h3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M7 4.5h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
++                <span class="nav-label">الاشتراكات</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++              <button class="tab" data-view="teachers" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 4.5a3.2 3.2 0 0 1 0 6.2M17 14.5h.5a3.5 3.5 0 0 1 3.5 3.5V20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
++                <span class="nav-label">الأساتذة</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++              <button class="tab" data-view="announcements" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 14V9a1.5 1.5 0 0 1 1.5-1.5h3L18 4v15l-9.5-3.5h-3A1.5 1.5 0 0 1 4 14Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.5 15.5 1.5 4h3l-2-5M20 9l2-1M20 14l2 1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
++                <span class="nav-label">الإعلانات</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++              <button class="tab" data-view="moderation" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5h16v11H11l-5 3v-3H4v-11Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 9h8M8 13h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
++                <span class="nav-label">المجتمع والبلاغات</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++              <button class="tab" data-view="marks" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M5 3.5h14v17H5zM8 8h8M8 12h3M8 16h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="m14 11 1.5 1.5L19 9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
++                <span class="nav-label">العلامات</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++              <button class="tab" data-view="attendance" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="16" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17M8 14l2.2 2.2 5-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
++                <span class="nav-label">الحضور</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++              <button class="tab" data-view="rewards" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5v17M16 7H9.5a2.5 2.5 0 0 0 0 5H14a2.5 2.5 0 0 1 0 5H7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M5 5h14v14H5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
++                <span class="nav-label">المكافآت والرصيد</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++              <button class="tab" data-view="catalog" aria-controls="view" type="button">
++                <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5v-12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H20M8 7h8M8 10.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
++                <span class="nav-label">محتوى التطبيق</span><span class="nav-marker" aria-hidden="true"></span>
++              </button>
++            </nav>
++            <div class="sidebar-foot"><span class="sidebar-live-dot"></span><span>النظام الإداري</span><span class="sidebar-foot-version">ELITE</span></div>
++          </aside>
++          <div class="dashboard-content">
++            <div id="summary" class="summary-grid"></div>
++            <section id="view" class="panel view-panel" aria-live="polite"></section>
++          </div>
++        </div>
+       </section>
+       <footer class="footer">𝐃𝐞𝐯𝐞𝐥𝐨𝐩𝐞𝐝 𝐛𝐲 𝐒𝐯𝐒-𝐓𝐄𝐂</footer>
+     </main>
+diff --git a/admin-panel/styles.css b/admin-panel/styles.css
+index 370c02f..06a48d5 100644
+--- a/admin-panel/styles.css
++++ b/admin-panel/styles.css
+@@ -523,3 +523,196 @@ dialog.form-dialog .check-group { margin: 0; padding: 10px 12px; border: 1px sol
+ dialog.form-dialog .check-group legend { padding: 0 6px; font-weight: 600; }
+ dialog.form-dialog .check-item { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+ dialog.form-dialog .check-item input { width: auto; }
++
++/* Elite Center navigation refresh */
++.dashboard-layout {
++  display: grid;
++  grid-template-columns: 248px minmax(0, 1fr);
++  align-items: start;
++  gap: 18px;
++  min-width: 0;
++}
++.dashboard-content { min-width: 0; }
++.admin-sidebar {
++  position: sticky;
++  top: 18px;
++  align-self: start;
++  padding: 17px 13px 12px;
++  border: 1px solid #e6d8c5;
++  border-radius: 22px;
++  background: linear-gradient(155deg, #fffdfa 0%, #f8f0e7 100%);
++  box-shadow: 0 14px 34px rgba(64, 18, 33, .075), inset 0 1px 0 rgba(255,255,255,.9);
++}
++.sidebar-brand {
++  display: flex;
++  align-items: center;
++  gap: 11px;
++  padding: 4px 5px 17px;
++  border-bottom: 1px solid #eadfce;
++}
++.sidebar-emblem {
++  display: grid;
++  flex: 0 0 46px;
++  width: 46px;
++  height: 46px;
++  place-items: center;
++  border: 1px solid rgba(201, 173, 131, .6);
++  border-radius: 15px;
++  color: #f3e5c9;
++  background: linear-gradient(145deg, #8b1d3d, #4f0a1e);
++  box-shadow: 0 8px 18px rgba(79, 10, 30, .18), inset 0 1px 0 rgba(255,255,255,.18);
++}
++.sidebar-emblem svg { width: 30px; height: 30px; }
++.sidebar-brand-copy { display: grid; gap: 2px; min-width: 0; }
++.sidebar-kicker { color: #b28c52; font-size: .62rem; font-weight: 900; letter-spacing: .16em; }
++.sidebar-brand-copy strong { color: #401221; font-size: 1rem; font-weight: 850; }
++.sidebar-caption { color: #8c7770; font-size: .72rem; }
++.sidebar-section-label {
++  margin: 16px 9px 9px;
++  color: #a18d83;
++  font-size: .7rem;
++  font-weight: 850;
++}
++.admin-nav {
++  display: grid;
++  gap: 5px;
++  overflow: visible;
++  margin: 0;
++  padding: 0;
++}
++.admin-nav .tab {
++  display: flex;
++  flex: 1 1 auto;
++  align-items: center;
++  gap: 10px;
++  width: 100%;
++  min-height: 45px;
++  padding: 8px 10px;
++  border: 1px solid transparent;
++  border-radius: 13px;
++  color: #76645f;
++  background: transparent;
++  text-align: right;
++  font-size: .87rem;
++  font-weight: 700;
++  white-space: normal;
++  transition: color .18s ease, background .18s ease, border-color .18s ease, transform .18s ease, box-shadow .18s ease;
++}
++.nav-icon {
++  display: grid;
++  flex: 0 0 32px;
++  width: 32px;
++  height: 32px;
++  place-items: center;
++  border: 1px solid rgba(230, 216, 197, .78);
++  border-radius: 10px;
++  color: #9c806b;
++  background: rgba(255,255,255,.65);
++  transition: color .18s ease, background .18s ease, border-color .18s ease;
++}
++.nav-icon svg { width: 19px; height: 19px; }
++.nav-label { flex: 1 1 auto; min-width: 0; }
++.nav-marker {
++  flex: 0 0 6px;
++  width: 6px;
++  height: 6px;
++  border-radius: 50%;
++  opacity: 0;
++  background: #e8d8b8;
++  box-shadow: 0 0 0 4px rgba(232, 216, 184, .12);
++  transition: opacity .18s ease;
++}
++.admin-nav .tab:hover:not(.active) {
++  border-color: rgba(201, 173, 131, .42);
++  color: #64142c;
++  background: rgba(255,255,255,.72);
++  transform: translateX(-2px);
++}
++.admin-nav .tab:hover:not(.active) .nav-icon {
++  border-color: #e3cda9;
++  color: #7b1230;
++  background: #fbf3e5;
++}
++.admin-nav .tab.active {
++  border-color: rgba(255,255,255,.1);
++  color: #fffaf3;
++  background: linear-gradient(112deg, #861b3a 0%, #67132e 52%, #4f0a1e 100%);
++  box-shadow: 0 8px 18px rgba(79, 10, 30, .18), inset 0 1px 0 rgba(255,255,255,.12);
++}
++.admin-nav .tab.active .nav-icon {
++  border-color: rgba(242, 230, 211, .22);
++  color: #f2e6d3;
++  background: rgba(255,255,255,.1);
++}
++.admin-nav .tab.active .nav-marker { opacity: 1; }
++.admin-nav .tab:focus-visible {
++  outline: 3px solid rgba(193, 154, 61, .52);
++  outline-offset: 3px;
++}
++.sidebar-foot {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  margin: 14px 4px 0;
++  padding: 12px 7px 2px;
++  border-top: 1px solid #eadfce;
++  color: #8b7770;
++  font-size: .7rem;
++  font-weight: 750;
++}
++.sidebar-live-dot {
++  flex: 0 0 7px;
++  width: 7px;
++  height: 7px;
++  border-radius: 50%;
++  background: #4a967b;
++  box-shadow: 0 0 0 4px rgba(74,150,123,.12);
++}
++.sidebar-foot-version {
++  margin-inline-start: auto;
++  color: #b19a79;
++  font-size: .62rem;
++  letter-spacing: .12em;
++}
++@media (max-width: 900px) {
++  .dashboard-layout { display: block; }
++  .admin-sidebar {
++    position: static;
++    margin-bottom: 15px;
++    padding: 12px 12px 9px;
++  }
++  .sidebar-brand { padding: 0 3px 10px; }
++  .sidebar-emblem { width: 40px; height: 40px; flex-basis: 40px; border-radius: 13px; }
++  .sidebar-emblem svg { width: 26px; height: 26px; }
++  .sidebar-section-label, .sidebar-foot { display: none; }
++  .admin-nav {
++    display: flex;
++    gap: 7px;
++    overflow-x: auto;
++    overflow-y: hidden;
++    overscroll-behavior-inline: contain;
++    scrollbar-width: thin;
++    scrollbar-color: #d7c4a8 transparent;
++    margin-top: 11px;
++    padding: 1px 1px 7px;
++  }
++  .admin-nav .tab {
++    flex: 0 0 auto;
++    width: auto;
++    min-height: 42px;
++    padding: 7px 10px;
++    white-space: nowrap;
++  }
++  .nav-icon { flex-basis: 29px; width: 29px; height: 29px; }
++  .nav-icon svg { width: 17px; height: 17px; }
++  .nav-marker { display: none; }
++}
++@media (max-width: 600px) {
++  .admin-sidebar { border-radius: 17px; }
++  .sidebar-kicker { font-size: .58rem; }
++  .sidebar-brand-copy strong { font-size: .92rem; }
++  .admin-nav .tab { font-size: .82rem; }
++}
++@media (prefers-reduced-motion: reduce) {
++  .admin-nav .tab, .nav-icon, .nav-marker { transition: none !important; }
++}
+diff --git a/flutter_app/lib/main.dart b/flutter_app/lib/main.dart
+index 9470bd5..7bf149e 100644
+--- a/flutter_app/lib/main.dart
++++ b/flutter_app/lib/main.dart
+@@ -451,40 +451,72 @@ class _EliteNavigationBar extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) => SafeArea(
+     top: false,
+-    child: NavigationBar(
+-      selectedIndex: selectedIndex,
+-      animationDuration: const Duration(milliseconds: 180),
+-      onDestinationSelected: onSelected,
+-      destinations: [
+-        const NavigationDestination(
+-          icon: Icon(Icons.home_outlined),
+-          selectedIcon: Icon(Icons.home_rounded),
+-          label: 'الرئيسية',
+-        ),
+-        NavigationDestination(
+-          icon: Icon(Icons.auto_stories_outlined),
+-          selectedIcon: Icon(Icons.auto_stories_rounded),
+-          label: 'المواد',
+-        ),
+-        NavigationDestination(
+-          icon: Icon(Icons.forum_outlined),
+-          selectedIcon: Icon(Icons.forum_rounded),
+-          label: 'الموجز',
++    child: Padding(
++      padding: const EdgeInsets.fromLTRB(14, 7, 14, 9),
++      child: Container(
++        decoration: BoxDecoration(
++          color: EliteColors.surface,
++          borderRadius: BorderRadius.circular(25),
++          border: Border.all(color: EliteColors.line.withValues(alpha: .9)),
++          boxShadow: [
++            BoxShadow(
++              color: EliteColors.deepWine.withValues(alpha: .09),
++              blurRadius: 26,
++              offset: const Offset(0, 9),
++            ),
++            BoxShadow(
++              color: Colors.white.withValues(alpha: .8),
++              blurRadius: 1,
++              offset: const Offset(0, -1),
++            ),
++          ],
+         ),
+-        NavigationDestination(
+-          icon: Badge(
+-            isLabelVisible: unreadNotifications > 0,
+-            label: Text('$unreadNotifications'),
+-            child: const Icon(Icons.person_outline_rounded),
+-          ),
+-          selectedIcon: Badge(
+-            isLabelVisible: unreadNotifications > 0,
+-            label: Text('$unreadNotifications'),
+-            child: const Icon(Icons.person_rounded),
++        child: ClipRRect(
++          borderRadius: BorderRadius.circular(25),
++          child: NavigationBar(
++            height: 74,
++            elevation: 0,
++            backgroundColor: Colors.transparent,
++            surfaceTintColor: Colors.transparent,
++            shadowColor: Colors.transparent,
++            indicatorColor: EliteColors.goldPale.withValues(alpha: .9),
++            selectedIndex: selectedIndex,
++            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
++            animationDuration: const Duration(milliseconds: 320),
++            onDestinationSelected: onSelected,
++            destinations: [
++              const NavigationDestination(
++                icon: Icon(Icons.home_outlined),
++                selectedIcon: Icon(Icons.home_rounded),
++                label: 'الرئيسية',
++              ),
++              const NavigationDestination(
++                icon: Icon(Icons.auto_stories_outlined),
++                selectedIcon: Icon(Icons.auto_stories_rounded),
++                label: 'المواد',
++              ),
++              const NavigationDestination(
++                icon: Icon(Icons.forum_outlined),
++                selectedIcon: Icon(Icons.forum_rounded),
++                label: 'الموجز',
++              ),
++              NavigationDestination(
++                icon: Badge(
++                  isLabelVisible: unreadNotifications > 0,
++                  label: Text('$unreadNotifications'),
++                  child: const Icon(Icons.person_outline_rounded),
++                ),
++                selectedIcon: Badge(
++                  isLabelVisible: unreadNotifications > 0,
++                  label: Text('$unreadNotifications'),
++                  child: const Icon(Icons.person_rounded),
++                ),
++                label: 'حسابي',
++              ),
++            ],
+           ),
+-          label: 'حسابي',
+         ),
+-      ],
++      ),
+     ),
+   );
+ }
+diff --git a/flutter_app/lib/theme.dart b/flutter_app/lib/theme.dart
+index f8251bc..1649eeb 100644
+--- a/flutter_app/lib/theme.dart
++++ b/flutter_app/lib/theme.dart
+@@ -186,13 +186,26 @@ ThemeData buildEliteTheme() {
+       ),
+     ),
+     navigationBarTheme: NavigationBarThemeData(
+-      height: 68,
++      height: 74,
+       elevation: 0,
+       backgroundColor: EliteColors.surface,
+-      indicatorColor: EliteColors.secondarySurface,
+-      labelTextStyle: const WidgetStatePropertyAll(
+-        TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+-      ),
++      surfaceTintColor: Colors.transparent,
++      indicatorColor: EliteColors.goldPale,
++      labelTextStyle: WidgetStateProperty.resolveWith((states) {
++        final selected = states.contains(WidgetState.selected);
++        return TextStyle(
++          color: selected ? EliteColors.wine : EliteColors.muted,
++          fontSize: 11,
++          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
++        );
++      }),
++      iconTheme: WidgetStateProperty.resolveWith((states) {
++        final selected = states.contains(WidgetState.selected);
++        return IconThemeData(
++          color: selected ? EliteColors.wine : EliteColors.muted,
++          size: selected ? 23 : 21,
++        );
++      }),
+     ),
+     dividerTheme: const DividerThemeData(
+       color: EliteColors.line,

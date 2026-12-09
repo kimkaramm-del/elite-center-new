@@ -1,0 +1,477 @@
+diff --git a/tests/worker-subscriptions.test.js b/tests/worker-subscriptions.test.js
+new file mode 100644
+index 0000000..01310c3
+--- /dev/null
++++ b/tests/worker-subscriptions.test.js
+@@ -0,0 +1,106 @@
++import assert from 'node:assert/strict'
++import { readFileSync, readdirSync } from 'node:fs'
++import { createServer } from 'node:http'
++import { test } from 'node:test'
++import Database from 'better-sqlite3'
++import worker from '../worker/src/index.js'
++import { createSession } from '../worker/src/auth/sessions.js'
++import { createWorkerBridge, hashAccessCode, matchesAccessCode } from '../server/worker-bridge.js'
++
++const origin = 'https://worker.test'
++const secret = 'synthetic-bridge-secret-with-32-bytes!'
++const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
++
++test('registers, approves, signs in with the code, and manages the subscription', async (t) => {
++  const env = createEnv()
++  const nonces = new Set()
++  const bridge = createWorkerBridge({
++    keys: { test: secret },
++    store: { consumeNonce: (nonce) => !nonces.has(nonce) && Boolean(nonces.add(nonce)) },
++    dependencies: { hashAccessCode, matchesAccessCode },
++  })
++  const server = createServer(async (request, response) => {
++    const chunks = []
++    for await (const chunk of request) chunks.push(chunk)
++    const result = await bridge.handle({
++      method: request.method, path: request.url, headers: request.headers, body: Buffer.concat(chunks),
++    })
++    response.writeHead(result.status, { 'content-type': 'application/json' })
++    response.end(JSON.stringify(result.body))
++  })
++  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
++  t.after(() => server.close())
++  Object.assign(env, {
++    BRIDGE_URL: `http://127.0.0.1:${server.address().port}`, BRIDGE_KEY_ID: 'test', BRIDGE_SECRET: secret,
++  })
++  await createSession(env, { principalId: 'admin', role: 'admin', token: 'administrator-session-token', lifetimeSeconds: 3600 })
++  const admin = { authorization: 'Bearer administrator-session-token' }
++  const call = (path, method, body, headers = {}) => worker.fetch(new Request(`${origin}${path}`, {
++    method, headers: { 'content-type': 'application/json', ...headers }, ...(body ? { body: JSON.stringify(body) } : {}),
++  }), env)
++
++  const form = { name: 'Synthetic Student', phone: '0900000000', email: 'a@example.test', gradeId: 8, subjectIds: ['ar'] }
++  const created = await call('/api/requests', 'POST', form)
++  assert.equal(created.status, 201)
++  const { id } = await created.json()
++  assert.equal((await call('/api/requests', 'POST', form)).status, 409)
++  assert.equal((await call('/api/requests', 'POST', { ...form, subjectIds: ['missing'] })).status, 400)
++
++  const approved = await (await call('/api/admin/requests', 'POST', { id, status: 'approved' }, admin)).json()
++  const signIn = (code) => call('/api/verify-code', 'POST', { email: form.email, code })
++  assert.equal((await signIn(approved.code)).status, 200)
++
++  const subscription = env.raw.prepare('SELECT id FROM subscriptions').get().id
++  const path = `/api/admin/codes/${subscription}`
++  assert.equal((await call(path, 'PATCH', { action: 'toggle' })).status, 401)
++  const reissued = await (await call(path, 'PATCH', { action: 'reissue' }, admin)).json()
++  assert.notEqual((await signIn(approved.code)).status, 200)
++  assert.equal((await signIn(reissued.code)).status, 200)
++  assert.equal((await (await call(path, 'PATCH', { action: 'toggle' }, admin)).json()).item.active, false)
++  assert.equal(env.raw.prepare('SELECT COUNT(*) AS n FROM student_sessions WHERE revoked_at IS NULL').get().n, 0)
++
++  const manual = { studentName: 'Second', email: 'b@example.test', grade: 'Grade' }
++  assert.equal((await call('/api/admin/codes', 'POST', manual, admin)).status, 201)
++  assert.equal((await call('/api/admin/codes', 'POST', manual, admin)).status, 409)
++  assert.equal((await call(path, 'DELETE', null, admin)).status, 200)
++  assert.equal((await call(`/api/admin/requests/${id}`, 'DELETE', null, admin)).status, 200)
++})
++
++test('limits registrations and reports an unconfigured bridge clearly', async () => {
++  const env = createEnv()
++  const send = (path, body, headers = {}) => worker.fetch(new Request(`${origin}${path}`, {
++    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
++  }), env)
++  for (let index = 0; index < 5; index += 1) {
++    const response = await send('/api/requests', {
++      name: 'Student', phone: '0900000000', email: `s${index}@example.test`, gradeId: 8, subjectIds: ['ar'],
++    })
++    assert.equal(response.status, index < 4 ? 201 : 429)
++  }
++  await createSession(env, { principalId: 'admin', role: 'admin', token: 'administrator-session-token', lifetimeSeconds: 3600 })
++  const response = await send('/api/admin/codes', { studentName: 'A', email: 'a@example.test', grade: 'G' },
++    { authorization: 'Bearer administrator-session-token' })
++  assert.equal(response.status, 503)
++})
++
++function createEnv() {
++  const raw = new Database(':memory:')
++  raw.pragma('foreign_keys = ON')
++  const directory = new URL('../worker/migrations/', import.meta.url)
++  for (const name of readdirSync(directory).sort()) raw.exec(read(`../worker/migrations/${name}`))
++  raw.exec(read('../worker/seed/catalog.sql'))
++  const DB = {
++    prepare(sql) {
++      let values = []
++      const statement = {
++        bind: (...next) => { values = next; return statement },
++        first: async () => raw.prepare(sql).get(...values) ?? null,
++        all: async () => ({ results: raw.prepare(sql).all(...values) }),
++        run: async () => ({ meta: { changes: raw.prepare(sql).run(...values).changes } }),
++      }
++      return statement
++    },
++    batch: async (statements) => { for (const statement of statements) await statement.run() },
++  }
++  return { DB, raw }
++}
+diff --git a/worker/migrations/0004_registration_attempts.sql b/worker/migrations/0004_registration_attempts.sql
+new file mode 100644
+index 0000000..fbbbe28
+--- /dev/null
++++ b/worker/migrations/0004_registration_attempts.sql
+@@ -0,0 +1,7 @@
++CREATE TABLE IF NOT EXISTS registration_attempts (
++  ip TEXT NOT NULL,
++  attempted_at INTEGER NOT NULL
++);
++
++CREATE INDEX IF NOT EXISTS registration_attempts_ip
++  ON registration_attempts(ip, attempted_at);
+diff --git a/worker/src/auth/access-code.js b/worker/src/auth/access-code.js
+new file mode 100644
+index 0000000..b5dc70e
+--- /dev/null
++++ b/worker/src/auth/access-code.js
+@@ -0,0 +1,5 @@
++export function createAccessCode() {
++  const bytes = crypto.getRandomValues(new Uint8Array(16))
++  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
++  return `ELITE-${hex.toUpperCase()}`
++}
+diff --git a/worker/src/index.js b/worker/src/index.js
+index 438e8e8..aeb8fd8 100644
+--- a/worker/src/index.js
++++ b/worker/src/index.js
+@@ -2,6 +2,7 @@ import { jsonResponse, notImplementedResponse, responseHeaders } from './securit
+ import { handleAdminRoute } from './routes/admin.js'
+ import { handleAuthRoute } from './routes/auth.js'
+ import { handleCommunityRoute } from './routes/community.js'
++import { handleSubscriptionRoute } from './routes/subscriptions.js'
+ import { handleCatalogRoute } from './routes/catalog.js'
+ import { ImportValidationError, importD1Bundle } from './db/import.js'
+ 
+@@ -67,6 +68,9 @@ export default {
+     const adminResponse = await handleAdminRoute(request, env)
+     if (adminResponse) return adminResponse
+ 
++    const subscriptionResponse = await handleSubscriptionRoute(request, env)
++    if (subscriptionResponse) return subscriptionResponse
++
+     const authResponse = await handleAuthRoute(request, env)
+     if (authResponse) return authResponse
+ 
+diff --git a/worker/src/routes/auth.js b/worker/src/routes/auth.js
+index f04431a..dbe9c6d 100644
+--- a/worker/src/routes/auth.js
++++ b/worker/src/routes/auth.js
+@@ -1,4 +1,5 @@
+ import { jsonResponse } from '../security.js'
++import { createAccessCode } from '../auth/access-code.js'
+ import { createSession, findSession, revokeSession } from '../auth/sessions.js'
+ import { createFirebaseBridge, FirebaseBridgeError } from '../services/firebase-bridge.js'
+ 
+@@ -64,9 +65,6 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
+     if (request.method === 'GET' && requestMatch) {
+       return await getRequestStatus(request, env, requestMatch[1])
+     }
+-    if (request.method === 'POST' && url.pathname === '/api/requests') {
+-      return jsonResponse(request, env, { error: 'Registration catalog is unavailable.' }, 503)
+-    }
+   } catch (error) {
+     if (error instanceof SyntaxError) {
+       return jsonResponse(request, env, { error: 'Request payload is invalid.' }, 400)
+@@ -74,6 +72,9 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
+     if (error instanceof RangeError) {
+       return jsonResponse(request, env, { error: 'Request is too large.' }, 413)
+     }
++    if (error instanceof FirebaseBridgeError) {
++      return jsonResponse(request, env, { error: 'خدمة التحقق غير متاحة حالياً.' }, error.status)
++    }
+     throw error
+   }
+ 
+@@ -778,12 +779,6 @@ function createToken() {
+   return encodeBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+ }
+ 
+-function createAccessCode() {
+-  const bytes = crypto.getRandomValues(new Uint8Array(16))
+-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+-  return `ELITE-${hex.toUpperCase()}`
+-}
+-
+ function encodeBase64(bytes) {
+   let binary = ''
+   for (const byte of bytes) binary += String.fromCharCode(byte)
+diff --git a/worker/src/routes/subscriptions.js b/worker/src/routes/subscriptions.js
+new file mode 100644
+index 0000000..aece017
+--- /dev/null
++++ b/worker/src/routes/subscriptions.js
+@@ -0,0 +1,270 @@
++import { createAccessCode } from '../auth/access-code.js'
++import { cookieCsrfIsValid, getRequestToken } from '../auth/request.js'
++import { findSession } from '../auth/sessions.js'
++import { readCatalog } from '../db/catalog.js'
++import { jsonResponse } from '../security.js'
++import { createFirebaseBridge, FirebaseBridgeError } from '../services/firebase-bridge.js'
++
++const registrationWindowMs = 15 * 60 * 1000
++const maximumRegistrations = 4
++const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
++
++export async function handleSubscriptionRoute(request, env, dependencies = {}) {
++  const { pathname } = new URL(request.url)
++  const requestMatch = pathname.match(/^\/api\/admin\/requests\/([\da-f-]{36})$/i)
++  const codeMatch = pathname.match(/^\/api\/admin\/codes\/([\da-f-]{36})$/i)
++  const bridge = () => dependencies.bridge ?? createFirebaseBridge(env)
++
++  let action
++  if (request.method === 'POST' && pathname === '/api/requests') {
++    action = () => register(request, env, bridge)
++  } else if (request.method === 'DELETE' && requestMatch) {
++    action = () => deleteRegistration(request, env, requestMatch[1])
++  } else if (request.method === 'POST' && pathname === '/api/admin/codes') {
++    action = () => createSubscription(request, env, bridge)
++  } else if (['PATCH', 'DELETE'].includes(request.method) && codeMatch) {
++    action = () => changeSubscription(request, env, bridge, codeMatch[1])
++  } else {
++    return null
++  }
++
++  if (!cookieCsrfIsValid(request, env)) return fail(request, env, 'تعذر التحقق من مصدر الطلب.', 403)
++  if (pathname !== '/api/requests') {
++    const session = await findSession(env, getRequestToken(request, ['elite_admin_session']))
++    if (session?.role !== 'admin') return fail(request, env, 'سجّل الدخول إلى لوحة الإدارة.', 401)
++  }
++  try {
++    return await action()
++  } catch (error) {
++    if (error instanceof SyntaxError) return fail(request, env, 'صيغة الطلب غير صحيحة.', 400)
++    if (error instanceof RangeError) return fail(request, env, 'حجم الطلب أكبر من المسموح.', 413)
++    if (error instanceof FirebaseBridgeError) {
++      return fail(request, env, 'خدمة التحقق غير متاحة حالياً.', error.status)
++    }
++    throw error
++  }
++}
++
++async function register(request, env, bridge) {
++  const timestamp = currentTime(env)
++  const ip = request.headers.get('cf-connecting-ip') ?? 'unknown'
++  await env.DB.prepare('DELETE FROM registration_attempts WHERE attempted_at <= ?')
++    .bind(timestamp - registrationWindowMs).run()
++  const recent = await env.DB.prepare('SELECT COUNT(*) AS total FROM registration_attempts WHERE ip = ?')
++    .bind(ip).first()
++  if (Number(recent.total) >= maximumRegistrations) {
++    return fail(request, env, 'وصلت إلى الحد المؤقت للطلبات. حاول بعد قليل.', 429)
++  }
++
++  const payload = await readJson(request, 24_000)
++  let identity = null
++  if (Object.hasOwn(payload, 'googleIdToken')) {
++    if (typeof payload.googleIdToken !== 'string' || payload.googleIdToken.length > 10_000) {
++      return fail(request, env, 'رمز Google غير صالح.', 400)
++    }
++    identity = await bridge().verifyIdentity(payload.googleIdToken)
++  }
++  const submittedEmail = text(payload.email).toLowerCase()
++  const identityEmail = identity?.email.toLowerCase()
++  if (identity && submittedEmail && submittedEmail !== identityEmail) {
++    return fail(request, env, 'يجب أن يطابق البريد الإلكتروني حساب Google الموثق.', 403)
++  }
++  const name = typeof payload.name === 'string' ? payload.name.trim() : (identity?.displayName ?? '').trim()
++  const phone = text(payload.phone)
++  const email = identityEmail ?? submittedEmail
++  const gradeId = Number(payload.gradeId)
++  const programType = payload.programType === undefined || payload.programType === 'center' ? 'center' : ''
++  const subjectIds = Array.isArray(payload.subjectIds)
++    ? [...new Set(payload.subjectIds.filter((id) => typeof id === 'string'))]
++    : []
++  if (name.length < 2 || name.length > 100 || !/^[+\d\s()-]{7,24}$/.test(phone) ||
++      !emailPattern.test(email) || !programType || subjectIds.length < 1 || subjectIds.length > 8) {
++    return fail(request, env, 'تحقق من الاسم والهاتف والبريد والمواد المختارة.', 400)
++  }
++
++  const catalog = await readCatalog(env.DB)
++  if (catalog.settings.registrationOpen === false || catalog.settings.registrationOpen === 'false') {
++    return fail(request, env, 'التسجيل مغلق حالياً. تواصل مع إدارة المركز.', 403)
++  }
++  const grade = catalog.grades.find((item) => item.id === gradeId)
++  if (!grade) return fail(request, env, 'الصف المختار غير موجود.', 400)
++  const subjects = subjectIds.map((id) => grade.subjects.find((subject) => subject.id === id))
++  if (subjects.some((subject) => !subject)) {
++    return fail(request, env, 'إحدى المواد المختارة غير متاحة لهذا الصف.', 400)
++  }
++
++  const id = crypto.randomUUID()
++  const createdAt = new Date(timestamp).toISOString()
++  // One statement, so two simultaneous submissions cannot both create a pending request.
++  const inserted = await env.DB.prepare(`
++    INSERT INTO registration_requests
++      (id, name, email, phone, grade_id, grade_title, program_type, subject_ids_json,
++       subject_names_json, status, status_message, firebase_uid, created_at, updated_at)
++    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?, ?
++    WHERE NOT EXISTS (
++      SELECT 1 FROM registration_requests
++      WHERE email = ? AND grade_id = ? AND program_type = ? AND status = 'pending'
++    )
++  `).bind(
++    id, name, email, phone, String(gradeId), grade.title, programType, JSON.stringify(subjectIds),
++    JSON.stringify(subjects.map((subject) => subject.name)), identity?.uid ?? null, createdAt, createdAt,
++    email, String(gradeId), programType,
++  ).run()
++
++  if (inserted.meta?.changes === 1) {
++    await env.DB.prepare('INSERT INTO registration_attempts (ip, attempted_at) VALUES (?, ?)')
++      .bind(ip, timestamp).run()
++    return jsonResponse(request, env, publicRequest(await findRequest(env.DB, id)), 201)
++  }
++
++  const duplicate = await env.DB.prepare(`
++    SELECT * FROM registration_requests
++    WHERE email = ? AND grade_id = ? AND program_type = ? AND status = 'pending'
++  `).bind(email, String(gradeId), programType).first()
++  if (!identity) {
++    return jsonResponse(request, env, {
++      error: 'لديك طلب قيد المراجعة لهذا الصف بالفعل.', requestId: duplicate.id,
++    }, 409)
++  }
++  if (duplicate.firebase_uid && duplicate.firebase_uid !== identity.uid) {
++    return fail(request, env, 'طلب التسجيل مرتبط مسبقاً بحساب Google آخر.', 409)
++  }
++  await env.DB.prepare('UPDATE registration_requests SET firebase_uid = ? WHERE id = ?')
++    .bind(identity.uid, duplicate.id).run()
++  return jsonResponse(request, env, publicRequest(duplicate))
++}
++
++async function deleteRegistration(request, env, id) {
++  const result = await env.DB.prepare('DELETE FROM registration_requests WHERE id = ?').bind(id).run()
++  return result.meta?.changes > 0
++    ? jsonResponse(request, env, { ok: true })
++    : fail(request, env, 'الطلب غير موجود.', 404)
++}
++
++async function createSubscription(request, env, bridge) {
++  const payload = await readJson(request, 4_000)
++  const fields = subscriptionFields(payload, {})
++  if (!fields) return fail(request, env, 'أدخل بريداً صحيحاً واسم الطالب والمرحلة.', 400)
++  const code = createAccessCode()
++  const hashes = await bridge().hashAccessCode(code)
++  const id = crypto.randomUUID()
++  const createdAt = new Date(currentTime(env)).toISOString()
++  const inserted = await env.DB.prepare(`
++    INSERT INTO subscriptions
++      (id, email, student_name, grade, code_salt, code_hash, active, created_at, updated_at)
++    SELECT ?, ?, ?, ?, ?, ?, 1, ?, ?
++    WHERE NOT EXISTS (SELECT 1 FROM subscriptions WHERE lower(email) = ? AND active = 1)
++  `).bind(id, fields.email, fields.studentName, fields.grade, hashes.codeSalt, hashes.codeHash,
++    createdAt, createdAt, fields.email).run()
++  if (inserted.meta?.changes !== 1) return fail(request, env, 'يوجد اشتراك نشط لهذا البريد.', 409)
++  return jsonResponse(request, env, { item: await summary(env.DB, id), code }, 201)
++}
++
++async function changeSubscription(request, env, bridge, id) {
++  const current = await env.DB.prepare('SELECT * FROM subscriptions WHERE id = ?').bind(id).first()
++  if (!current) return fail(request, env, 'الاشتراك غير موجود.', 404)
++
++  if (request.method === 'DELETE') {
++    // Sessions, Google links, profiles and reactions are removed by ON DELETE CASCADE.
++    await env.DB.prepare('DELETE FROM subscriptions WHERE id = ?').bind(id).run()
++    return jsonResponse(request, env, { ok: true })
++  }
++
++  const payload = await readJson(request, 4_000)
++  const updatedAt = new Date(currentTime(env)).toISOString()
++  const revoke = () => env.DB.prepare(
++    'UPDATE student_sessions SET revoked_at = ? WHERE subscription_id = ? AND revoked_at IS NULL',
++  ).bind(updatedAt, id)
++  const unlink = () => env.DB.prepare('DELETE FROM firebase_student_links WHERE subscription_id = ?').bind(id)
++
++  if (payload.action === 'toggle') {
++    const active = current.active === 1 ? 0 : 1
++    await env.DB.batch([
++      env.DB.prepare('UPDATE subscriptions SET active = ?, updated_at = ? WHERE id = ?')
++        .bind(active, updatedAt, id),
++      ...(active ? [] : [revoke()]),
++    ])
++    return jsonResponse(request, env, { item: await summary(env.DB, id) })
++  }
++  if (payload.action === 'reissue') {
++    const code = createAccessCode()
++    const hashes = await bridge().hashAccessCode(code)
++    await env.DB.batch([
++      env.DB.prepare(`
++        UPDATE subscriptions SET code_salt = ?, code_hash = ?, active = 1, updated_at = ? WHERE id = ?
++      `).bind(hashes.codeSalt, hashes.codeHash, updatedAt, id),
++      revoke(),
++      unlink(),
++    ])
++    return jsonResponse(request, env, { item: await summary(env.DB, id), code })
++  }
++
++  const fields = subscriptionFields(payload, current)
++  if (!fields) return fail(request, env, 'بيانات الاشتراك غير صالحة.', 400)
++  const emailChanged = fields.email !== String(current.email ?? '').toLowerCase()
++  await env.DB.batch([
++    env.DB.prepare('UPDATE subscriptions SET email = ?, student_name = ?, grade = ?, updated_at = ? WHERE id = ?')
++      .bind(fields.email, fields.studentName, fields.grade, updatedAt, id),
++    ...(emailChanged ? [revoke(), unlink()] : []),
++  ])
++  return jsonResponse(request, env, { item: await summary(env.DB, id) })
++}
++
++function subscriptionFields(payload, current) {
++  const email = String(payload.email ?? current.email ?? '').trim().toLowerCase()
++  const studentName = String(payload.studentName ?? current.student_name ?? '').trim()
++  const grade = String(payload.grade ?? current.grade ?? '').trim()
++  return emailPattern.test(email) && studentName && studentName.length <= 100 && grade && grade.length <= 100
++    ? { email, studentName, grade }
++    : null
++}
++
++async function summary(db, id) {
++  const row = await db.prepare('SELECT * FROM subscriptions WHERE id = ?').bind(id).first()
++  return {
++    id: row.id,
++    email: row.email,
++    studentName: row.student_name,
++    grade: row.grade,
++    active: row.active === 1,
++    createdAt: row.created_at,
++  }
++}
++
++function findRequest(db, id) {
++  return db.prepare('SELECT * FROM registration_requests WHERE id = ?').bind(id).first()
++}
++
++function publicRequest(row) {
++  return {
++    id: row.id,
++    status: row.status,
++    statusMessage: row.status_message,
++    gradeTitle: row.grade_title,
++    programType: 'center',
++    subjects: JSON.parse(row.subject_names_json),
++    createdAt: row.created_at,
++  }
++}
++
++async function readJson(request, maximumBytes) {
++  const body = await request.text()
++  if (new TextEncoder().encode(body).length > maximumBytes) throw new RangeError('Body too large.')
++  const payload = JSON.parse(body)
++  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
++    throw new SyntaxError('Body must be an object.')
++  }
++  return payload
++}
++
++function text(value) {
++  return typeof value === 'string' ? value.trim() : ''
++}
++
++function currentTime(env) {
++  return typeof env.now === 'function' ? env.now() : Date.now()
++}
++
++function fail(request, env, error, status) {
++  return jsonResponse(request, env, { error }, status)
++}

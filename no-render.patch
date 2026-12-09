@@ -1,0 +1,325 @@
+diff --git a/tests/worker-auth.test.js b/tests/worker-auth.test.js
+index a113855..66baf90 100644
+--- a/tests/worker-auth.test.js
++++ b/tests/worker-auth.test.js
+@@ -335,13 +335,6 @@ test('approves registration only through an admin session', async () => {
+        '1', 'Synthetic Grade', 'center', '[]', '[]', 'pending', '', ?, ?)
+   `).run('2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+   const env = { DB: adapter }
+-  const dependencies = {
+-    bridge: {
+-      async hashAccessCode() {
+-        return { codeSalt: 'a'.repeat(32), codeHash: 'b'.repeat(128) }
+-      },
+-    },
+-  }
+ 
+   try {
+     const unauthorized = await authRoutes.handleAuthRoute(
+@@ -351,7 +344,6 @@ test('approves registration only through an admin session', async () => {
+         body: JSON.stringify({ id: 'request-a', status: 'approved' }),
+       }),
+       env,
+-      dependencies,
+     )
+     assert.equal(unauthorized.status, 401)
+     assert.equal(database.prepare('SELECT status FROM registration_requests').get().status, 'pending')
+@@ -373,7 +365,6 @@ test('approves registration only through an admin session', async () => {
+         body: JSON.stringify({ id: 'request-a', status: 'approved' }),
+       }),
+       env,
+-      dependencies,
+     )
+     const result = await approved.json()
+     assert.equal(approved.status, 200)
+@@ -404,21 +395,6 @@ test('prevents concurrent approvals from creating duplicate subscriptions', asyn
+     token,
+     lifetimeSeconds: 28_800,
+   })
+-  let hashCalls = 0
+-  let releaseHashes
+-  const hashesReady = new Promise((resolve) => {
+-    releaseHashes = resolve
+-  })
+-  const dependencies = {
+-    bridge: {
+-      async hashAccessCode() {
+-        hashCalls += 1
+-        if (hashCalls === 2) releaseHashes()
+-        await hashesReady
+-        return { codeSalt: 'a'.repeat(32), codeHash: 'b'.repeat(128) }
+-      },
+-    },
+-  }
+   const makeRequest = () => new Request('https://worker.test/api/admin/requests', {
+     method: 'POST',
+     headers: {
+@@ -430,8 +406,8 @@ test('prevents concurrent approvals from creating duplicate subscriptions', asyn
+ 
+   try {
+     const responses = await Promise.all([
+-      authRoutes.handleAuthRoute(makeRequest(), env, dependencies),
+-      authRoutes.handleAuthRoute(makeRequest(), env, dependencies),
++      authRoutes.handleAuthRoute(makeRequest(), env),
++      authRoutes.handleAuthRoute(makeRequest(), env),
+     ])
+     assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409])
+     assert.equal(database.prepare(
+diff --git a/tests/worker-subscriptions.test.js b/tests/worker-subscriptions.test.js
+index 01310c3..0521b77 100644
+--- a/tests/worker-subscriptions.test.js
++++ b/tests/worker-subscriptions.test.js
+@@ -1,38 +1,16 @@
+ import assert from 'node:assert/strict'
+ import { readFileSync, readdirSync } from 'node:fs'
+-import { createServer } from 'node:http'
+ import { test } from 'node:test'
+ import Database from 'better-sqlite3'
+ import worker from '../worker/src/index.js'
++import { matchesAccessCode } from '../worker/src/auth/access-code.js'
+ import { createSession } from '../worker/src/auth/sessions.js'
+-import { createWorkerBridge, hashAccessCode, matchesAccessCode } from '../server/worker-bridge.js'
+ 
+ const origin = 'https://worker.test'
+-const secret = 'synthetic-bridge-secret-with-32-bytes!'
+ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+ 
+-test('registers, approves, signs in with the code, and manages the subscription', async (t) => {
++test('registers, approves, signs in with the code, and manages the subscription without a bridge', async () => {
+   const env = createEnv()
+-  const nonces = new Set()
+-  const bridge = createWorkerBridge({
+-    keys: { test: secret },
+-    store: { consumeNonce: (nonce) => !nonces.has(nonce) && Boolean(nonces.add(nonce)) },
+-    dependencies: { hashAccessCode, matchesAccessCode },
+-  })
+-  const server = createServer(async (request, response) => {
+-    const chunks = []
+-    for await (const chunk of request) chunks.push(chunk)
+-    const result = await bridge.handle({
+-      method: request.method, path: request.url, headers: request.headers, body: Buffer.concat(chunks),
+-    })
+-    response.writeHead(result.status, { 'content-type': 'application/json' })
+-    response.end(JSON.stringify(result.body))
+-  })
+-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+-  t.after(() => server.close())
+-  Object.assign(env, {
+-    BRIDGE_URL: `http://127.0.0.1:${server.address().port}`, BRIDGE_KEY_ID: 'test', BRIDGE_SECRET: secret,
+-  })
+   await createSession(env, { principalId: 'admin', role: 'admin', token: 'administrator-session-token', lifetimeSeconds: 3600 })
+   const admin = { authorization: 'Bearer administrator-session-token' }
+   const call = (path, method, body, headers = {}) => worker.fetch(new Request(`${origin}${path}`, {
+@@ -66,7 +44,7 @@ test('registers, approves, signs in with the code, and manages the subscription'
+   assert.equal((await call(`/api/admin/requests/${id}`, 'DELETE', null, admin)).status, 200)
+ })
+ 
+-test('limits registrations and reports an unconfigured bridge clearly', async () => {
++test('limits registrations and reports unconfigured Google verification clearly', async () => {
+   const env = createEnv()
+   const send = (path, body, headers = {}) => worker.fetch(new Request(`${origin}${path}`, {
+     method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+@@ -77,10 +55,10 @@ test('limits registrations and reports an unconfigured bridge clearly', async ()
+     })
+     assert.equal(response.status, index < 4 ? 201 : 429)
+   }
+-  await createSession(env, { principalId: 'admin', role: 'admin', token: 'administrator-session-token', lifetimeSeconds: 3600 })
+-  const response = await send('/api/admin/codes', { studentName: 'A', email: 'a@example.test', grade: 'G' },
+-    { authorization: 'Bearer administrator-session-token' })
++  env.raw.exec('DELETE FROM registration_attempts')
++  const response = await send('/api/requests', { googleIdToken: 'synthetic-token' })
+   assert.equal(response.status, 503)
++  assert.equal(await matchesAccessCode('ELITE-0123456789ABCDEF', { codeSalt: 'salt', codeHash: 'a'.repeat(128) }), false)
+ })
+ 
+ function createEnv() {
+diff --git a/worker/src/auth/access-code.js b/worker/src/auth/access-code.js
+index b5dc70e..9e80032 100644
+--- a/worker/src/auth/access-code.js
++++ b/worker/src/auth/access-code.js
+@@ -1,5 +1,37 @@
++const scheme = 'sha256$'
++
+ export function createAccessCode() {
+-  const bytes = crypto.getRandomValues(new Uint8Array(16))
+-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+-  return `ELITE-${hex.toUpperCase()}`
++  return `ELITE-${randomHex(16).toUpperCase()}`
++}
++
++// Student codes carry 128 random bits, so a salted SHA-256 is enough and fits the Workers CPU limit.
++// Never use this for human-chosen passwords.
++export async function hashAccessCode(code) {
++  const codeSalt = randomHex(16)
++  return { codeSalt, codeHash: scheme + await digest(codeSalt, code) }
++}
++
++// Hashes imported from the Node server (scrypt) never match here; those codes must be reissued.
++export async function matchesAccessCode(code, { codeSalt, codeHash }) {
++  if (!codeSalt || !codeHash?.startsWith(scheme)) return false
++  const expected = codeHash.slice(scheme.length)
++  const actual = await digest(codeSalt, code)
++  let difference = actual.length ^ expected.length
++  for (let index = 0; index < actual.length; index += 1) {
++    difference |= actual.charCodeAt(index) ^ expected.charCodeAt(index)
++  }
++  return difference === 0
++}
++
++async function digest(salt, code) {
++  const bytes = new TextEncoder().encode(`${salt}\0${code}`)
++  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
++}
++
++function randomHex(length) {
++  return toHex(crypto.getRandomValues(new Uint8Array(length)))
++}
++
++function toHex(bytes) {
++  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+ }
+diff --git a/worker/src/routes/auth.js b/worker/src/routes/auth.js
+index dbe9c6d..e53c3a5 100644
+--- a/worker/src/routes/auth.js
++++ b/worker/src/routes/auth.js
+@@ -1,5 +1,5 @@
+ import { jsonResponse } from '../security.js'
+-import { createAccessCode } from '../auth/access-code.js'
++import { createAccessCode, hashAccessCode, matchesAccessCode } from '../auth/access-code.js'
+ import { createSession, findSession, revokeSession } from '../auth/sessions.js'
+ import { createFirebaseBridge, FirebaseBridgeError } from '../services/firebase-bridge.js'
+ 
+@@ -25,7 +25,7 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
+       return await googleTeacherLogin(request, env, dependencies)
+     }
+     if (request.method === 'POST' && url.pathname === '/api/verify-code') {
+-      return await verifyCode(request, env, dependencies)
++      return await verifyCode(request, env)
+     }
+     if (request.method === 'GET' && url.pathname === '/api/session') {
+       return await currentSession(request, env)
+@@ -52,7 +52,7 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
+       return await logout(request, env, 'elite_staff_session')
+     }
+     if (request.method === 'POST' && url.pathname === '/api/admin/requests') {
+-      return await approveRegistration(request, env, dependencies)
++      return await approveRegistration(request, env)
+     }
+     const teacherMatch = url.pathname.match(/^\/api\/admin\/teachers\/([^/]{1,384})$/)
+     if (request.method === 'PATCH' && teacherMatch) {
+@@ -98,7 +98,7 @@ async function googleStudentLogin(request, env, dependencies) {
+   `).bind(identity.uid).first()
+   let subscription = null
+   if (typeof payload?.instituteCode === 'string' && payload.instituteCode.trim()) {
+-    subscription = await matchingSubscription(env, identity.email, payload.instituteCode, bridge)
++    subscription = await matchingSubscription(env, identity.email, payload.instituteCode)
+     if (!subscription) {
+       return jsonResponse(request, env, { error: 'Institute code is invalid or does not match the verified email.' }, 403)
+     }
+@@ -226,15 +226,14 @@ async function googleTeacherLogin(request, env, dependencies) {
+   }, identity.email)
+ }
+ 
+-async function verifyCode(request, env, dependencies) {
++async function verifyCode(request, env) {
+   const payload = await readJsonBody(request, 2_000)
+   const email = normalizedEmail(payload?.email)
+   const code = typeof payload?.code === 'string' ? payload.code.trim().toUpperCase() : ''
+   if (!validEmail(email) || !/^[A-Z0-9-]{12,64}$/.test(code)) {
+     return jsonResponse(request, env, { error: 'Enter a valid email and access code.' }, 400)
+   }
+-  const bridge = getBridge(env, dependencies)
+-  const subscription = await matchingSubscription(env, email, code, bridge)
++  const subscription = await matchingSubscription(env, email, code)
+   if (!subscription) return jsonResponse(request, env, { error: 'Access code is invalid.' }, 403)
+   return issueStudentSession(request, env, subscription, email, {
+     studentName: subscription.student_name ?? 'طالب',
+@@ -384,7 +383,7 @@ async function logout(request, env, cookieName) {
+   return response
+ }
+ 
+-async function approveRegistration(request, env, dependencies) {
++async function approveRegistration(request, env) {
+   const authenticated = await requireAdmin(request, env)
+   if (authenticated.response) return authenticated.response
+   const payload = await readJsonBody(request, 12_000)
+@@ -409,7 +408,7 @@ async function approveRegistration(request, env, dependencies) {
+       return jsonResponse(request, env, { error: 'A valid email is required before approval.' }, 400)
+     }
+     code = createAccessCode()
+-    const hashes = await getBridge(env, dependencies).hashAccessCode(code)
++    const hashes = await hashAccessCode(code)
+     if (subscription) {
+       await env.DB.prepare(`
+         UPDATE subscriptions SET code_salt = ?, code_hash = ?, active = 1, updated_at = ?
+@@ -619,13 +618,13 @@ async function activeSubscription(env, id) {
+   return env.DB.prepare('SELECT * FROM subscriptions WHERE id = ? AND active = 1').bind(id).first()
+ }
+ 
+-async function matchingSubscription(env, email, code, bridge) {
++async function matchingSubscription(env, email, code) {
+   if (!/^[A-Z0-9-]{12,64}$/.test(code)) return null
+   const subscriptions = await env.DB.prepare(`
+     SELECT * FROM subscriptions WHERE lower(email) = ? AND active = 1
+   `).bind(email).all()
+   for (const subscription of subscriptions.results) {
+-    if (await bridge.matchesAccessCode(code, {
++    if (await matchesAccessCode(code, {
+       codeSalt: subscription.code_salt,
+       codeHash: subscription.code_hash,
+     })) return subscription
+diff --git a/worker/src/routes/subscriptions.js b/worker/src/routes/subscriptions.js
+index aece017..e54b047 100644
+--- a/worker/src/routes/subscriptions.js
++++ b/worker/src/routes/subscriptions.js
+@@ -1,4 +1,4 @@
+-import { createAccessCode } from '../auth/access-code.js'
++import { createAccessCode, hashAccessCode } from '../auth/access-code.js'
+ import { cookieCsrfIsValid, getRequestToken } from '../auth/request.js'
+ import { findSession } from '../auth/sessions.js'
+ import { readCatalog } from '../db/catalog.js'
+@@ -21,9 +21,9 @@ export async function handleSubscriptionRoute(request, env, dependencies = {}) {
+   } else if (request.method === 'DELETE' && requestMatch) {
+     action = () => deleteRegistration(request, env, requestMatch[1])
+   } else if (request.method === 'POST' && pathname === '/api/admin/codes') {
+-    action = () => createSubscription(request, env, bridge)
++    action = () => createSubscription(request, env)
+   } else if (['PATCH', 'DELETE'].includes(request.method) && codeMatch) {
+-    action = () => changeSubscription(request, env, bridge, codeMatch[1])
++    action = () => changeSubscription(request, env, codeMatch[1])
+   } else {
+     return null
+   }
+@@ -141,12 +141,12 @@ async function deleteRegistration(request, env, id) {
+     : fail(request, env, 'الطلب غير موجود.', 404)
+ }
+ 
+-async function createSubscription(request, env, bridge) {
++async function createSubscription(request, env) {
+   const payload = await readJson(request, 4_000)
+   const fields = subscriptionFields(payload, {})
+   if (!fields) return fail(request, env, 'أدخل بريداً صحيحاً واسم الطالب والمرحلة.', 400)
+   const code = createAccessCode()
+-  const hashes = await bridge().hashAccessCode(code)
++  const hashes = await hashAccessCode(code)
+   const id = crypto.randomUUID()
+   const createdAt = new Date(currentTime(env)).toISOString()
+   const inserted = await env.DB.prepare(`
+@@ -160,7 +160,7 @@ async function createSubscription(request, env, bridge) {
+   return jsonResponse(request, env, { item: await summary(env.DB, id), code }, 201)
+ }
+ 
+-async function changeSubscription(request, env, bridge, id) {
++async function changeSubscription(request, env, id) {
+   const current = await env.DB.prepare('SELECT * FROM subscriptions WHERE id = ?').bind(id).first()
+   if (!current) return fail(request, env, 'الاشتراك غير موجود.', 404)
+ 
+@@ -188,7 +188,7 @@ async function changeSubscription(request, env, bridge, id) {
+   }
+   if (payload.action === 'reissue') {
+     const code = createAccessCode()
+-    const hashes = await bridge().hashAccessCode(code)
++    const hashes = await hashAccessCode(code)
+     await env.DB.batch([
+       env.DB.prepare(`
+         UPDATE subscriptions SET code_salt = ?, code_hash = ?, active = 1, updated_at = ? WHERE id = ?

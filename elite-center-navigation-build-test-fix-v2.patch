@@ -1,0 +1,18 @@
+--- a/tests/admin-build-config.test.js
++++ b/tests/admin-build-config.test.js
+@@ -87,6 +87,7 @@
+     'build-config.js',
+     'build.mjs',
+     'index.html',
++    'navigation.css',
+     'styles.css',
+   ]) {
+     copyFileSync(
+@@ -113,6 +114,7 @@
+   assert.deepEqual(assets, [
+     'app.js',
+     'index.html',
++    'navigation.css',
+     'runtime-config.js',
+     'styles.css',
+   ])

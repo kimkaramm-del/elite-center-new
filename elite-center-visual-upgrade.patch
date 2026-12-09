@@ -1,0 +1,553 @@
+diff --git a/admin-panel/styles.css b/admin-panel/styles.css
+index cec0d39..5403b1f 100644
+--- a/admin-panel/styles.css
++++ b/admin-panel/styles.css
+@@ -301,3 +301,259 @@ dialog.form-dialog .check-group { margin: 0; padding: 10px 12px; border: 1px sol
+ dialog.form-dialog .check-group legend { padding: 0 6px; font-weight: 600; }
+ dialog.form-dialog .check-item { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+ dialog.form-dialog .check-item input { width: auto; }
++
++
++/* Elite Center visual layer: ambient light, inner highlights and restrained depth. */
++:root {
++  background:
++    radial-gradient(52rem 34rem at 8% 4%, rgba(201, 173, 131, .15), transparent 68%),
++    radial-gradient(48rem 40rem at 94% 82%, rgba(123, 18, 48, .075), transparent 70%),
++    #f8f5f6;
++  background-attachment: fixed;
++}
++
++body {
++  min-height: 100vh;
++  background: transparent;
++}
++
++.shell {
++  position: relative;
++  isolation: isolate;
++}
++
++.shell::before {
++  position: fixed;
++  z-index: -1;
++  inset: -18%;
++  content: "";
++  pointer-events: none;
++  background:
++    radial-gradient(32rem 24rem at 18% 18%, rgba(255, 255, 255, .72), transparent 72%),
++    radial-gradient(30rem 28rem at 78% 72%, rgba(201, 173, 131, .10), transparent 72%);
++  animation: elite-ambient-drift 24s ease-in-out infinite alternate;
++  will-change: transform;
++}
++
++@keyframes elite-ambient-drift {
++  from { transform: translate3d(-1.2%, -1%, 0) scale(1); }
++  to { transform: translate3d(1.2%, 1.4%, 0) scale(1.035); }
++}
++
++.topbar {
++  position: relative;
++}
++
++.topbar::after {
++  position: absolute;
++  right: 0;
++  bottom: -11px;
++  width: min(190px, 42%);
++  height: 1px;
++  content: "";
++  background: linear-gradient(90deg, rgba(193, 154, 61, 0), rgba(193, 154, 61, .65), rgba(123, 18, 48, .12));
++}
++
++.panel {
++  position: relative;
++  overflow: hidden;
++  border-color: rgba(123, 18, 48, .11);
++  background:
++    radial-gradient(80% 60% at 100% 0%, rgba(201, 173, 131, .085), transparent 76%),
++    rgba(255, 255, 255, .94);
++  box-shadow:
++    inset 0 1px 0 rgba(255, 255, 255, .95),
++    inset 0 -18px 34px rgba(123, 18, 48, .018),
++    0 10px 30px rgba(64, 18, 33, .055);
++  backdrop-filter: blur(12px);
++  transition: border-color .24s ease, box-shadow .24s ease, transform .24s ease;
++}
++
++.login-panel {
++  border-color: rgba(193, 154, 61, .28);
++  box-shadow:
++    inset 0 1px 0 rgba(255, 255, 255, .98),
++    inset 0 0 34px rgba(201, 173, 131, .09),
++    0 18px 48px rgba(64, 18, 33, .085),
++    0 0 0 1px rgba(255, 255, 255, .52);
++}
++
++.summary-grid {
++  perspective: 1100px;
++}
++
++button.summary-card {
++  position: relative;
++  overflow: hidden;
++  isolation: isolate;
++  transform-style: preserve-3d;
++  border-color: rgba(123, 18, 48, .12);
++  background:
++    linear-gradient(145deg, rgba(255, 255, 255, .99), rgba(255, 252, 246, .94));
++  box-shadow:
++    inset 0 1px 0 rgba(255, 255, 255, .98),
++    inset 0 -14px 26px rgba(193, 154, 61, .035),
++    0 4px 14px rgba(64, 18, 33, .035);
++  transition:
++    transform .28s cubic-bezier(.2, .75, .25, 1),
++    border-color .24s ease,
++    box-shadow .24s ease,
++    background-color .24s ease;
++}
++
++button.summary-card::before {
++  position: absolute;
++  z-index: -1;
++  inset: -45%;
++  content: "";
++  pointer-events: none;
++  opacity: 0;
++  background: radial-gradient(circle at 50% 50%, rgba(201, 173, 131, .23), transparent 58%);
++  transform: translate3d(12%, 12%, 0);
++  transition: opacity .28s ease, transform .42s ease;
++}
++
++.tabs {
++  perspective: 900px;
++}
++
++.tab {
++  position: relative;
++  transform-style: preserve-3d;
++  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9);
++  transition:
++    transform .2s ease,
++    border-color .2s ease,
++    color .2s ease,
++    background-color .2s ease,
++    box-shadow .2s ease;
++}
++
++.tab.active {
++  border-color: rgba(123, 18, 48, .8);
++  background: linear-gradient(135deg, #861b3a, #681027);
++  box-shadow:
++    inset 0 1px 0 rgba(255, 255, 255, .2),
++    inset 0 -8px 18px rgba(39, 3, 15, .16),
++    0 5px 15px rgba(123, 18, 48, .16);
++}
++
++.content-card {
++  position: relative;
++  overflow: hidden;
++  border-color: rgba(123, 18, 48, .12);
++  background:
++    linear-gradient(145deg, rgba(255, 255, 255, .98), rgba(255, 252, 246, .94));
++  box-shadow:
++    inset 0 1px 0 rgba(255, 255, 255, .96),
++    inset 0 0 24px rgba(201, 173, 131, .055),
++    0 5px 16px rgba(64, 18, 33, .035);
++  transition: border-color .22s ease, box-shadow .22s ease, transform .22s ease;
++}
++
++.notice {
++  border: 1px solid rgba(57, 115, 95, .12);
++  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), inset 0 0 22px rgba(57, 115, 95, .045);
++}
++
++.button {
++  position: relative;
++  overflow: hidden;
++  isolation: isolate;
++  transform: translateZ(0);
++  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
++  transition:
++    transform .2s cubic-bezier(.2, .75, .25, 1),
++    box-shadow .2s ease,
++    filter .2s ease,
++    background-color .2s ease;
++}
++
++.button::after {
++  position: absolute;
++  top: -135%;
++  left: -42%;
++  width: 34%;
++  height: 370%;
++  content: "";
++  pointer-events: none;
++  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .32), transparent);
++  transform: rotate(24deg) translateX(-220%);
++  transition: transform .62s cubic-bezier(.2, .75, .25, 1);
++}
++
++.primary {
++  background: linear-gradient(135deg, #8a1b3d, #6e102a);
++  box-shadow:
++    inset 0 1px 0 rgba(255, 255, 255, .2),
++    inset 0 -7px 14px rgba(45, 4, 17, .14),
++    0 5px 14px rgba(123, 18, 48, .13);
++}
++
++.tab:focus-visible,
++.button:focus-visible,
++button.summary-card:focus-visible {
++  outline: 3px solid rgba(193, 154, 61, .42);
++  outline-offset: 3px;
++}
++
++@media (hover: hover) and (pointer: fine) {
++  button.summary-card:hover {
++    transform: translateY(-4px) rotateX(1.2deg) rotateY(-.8deg);
++    border-color: rgba(193, 154, 61, .58);
++    box-shadow:
++      inset 0 1px 0 rgba(255, 255, 255, .98),
++      inset 0 -15px 28px rgba(193, 154, 61, .065),
++      0 15px 30px rgba(64, 18, 33, .09),
++      0 0 22px rgba(201, 173, 131, .12);
++  }
++
++  button.summary-card:hover::before {
++    opacity: 1;
++    transform: translate3d(0, 0, 0);
++  }
++
++  .tab:hover {
++    transform: translateY(-2px) rotateX(2deg);
++    border-color: rgba(193, 154, 61, .72);
++    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95), 0 5px 12px rgba(64, 18, 33, .06);
++  }
++
++  .content-card:hover {
++    transform: translateY(-2px);
++    border-color: rgba(193, 154, 61, .42);
++    box-shadow:
++      inset 0 1px 0 rgba(255, 255, 255, .96),
++      inset 0 0 28px rgba(201, 173, 131, .08),
++      0 9px 22px rgba(64, 18, 33, .06);
++  }
++
++  .button:not(:disabled):hover {
++    filter: brightness(1.025);
++    transform: translateY(-2px);
++    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 7px 17px rgba(64, 18, 33, .12);
++  }
++
++  .button:not(:disabled):hover::after {
++    transform: rotate(24deg) translateX(620%);
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .shell::before {
++    animation: none;
++    transform: none;
++  }
++
++  button.summary-card:hover,
++  .tab:hover,
++  .content-card:hover,
++  .button:not(:disabled):hover,
++  .button:not(:disabled):active {
++    transform: none;
++  }
++
++  .button::after {
++    display: none;
++  }
++}
+diff --git a/flutter_app/lib/screens/home_screen.dart b/flutter_app/lib/screens/home_screen.dart
+index 332d1a0..1941f1b 100644
+--- a/flutter_app/lib/screens/home_screen.dart
++++ b/flutter_app/lib/screens/home_screen.dart
+@@ -204,8 +204,10 @@ class _HomeScreenState extends State<HomeScreen> {
+                   crossAxisSpacing: 12,
+                   childAspectRatio: 1 / textScale,
+                 ),
+-                itemBuilder: (context, index) =>
+-                    _GradeCard(grade: visibleGrades[index], index: index),
++                itemBuilder: (context, index) => education.StaggeredReveal(
++                  index: index,
++                  child: _GradeCard(grade: visibleGrades[index], index: index),
++                ),
+               ),
+             const SizedBox(height: 28),
+             _SectionRow(
+@@ -456,6 +458,35 @@ class _WelcomeHeaderState extends State<_WelcomeHeader>
+               ),
+             ),
+           ),
++          Positioned.fill(
++            child: IgnorePointer(
++              child: AnimatedBuilder(
++                animation: _gridController,
++                builder: (context, _) {
++                  final progress = MediaQuery.disableAnimationsOf(context)
++                      ? .5
++                      : _gridController.value;
++                  return DecoratedBox(
++                    decoration: BoxDecoration(
++                      gradient: RadialGradient(
++                        center: Alignment(
++                          -.72 + progress * 1.44,
++                          -.82 + progress * .38,
++                        ),
++                        radius: .96,
++                        colors: [
++                          Colors.white.withValues(alpha: .16),
++                          EliteColors.gold.withValues(alpha: .075),
++                          Colors.transparent,
++                        ],
++                        stops: const [0, .38, 1],
++                      ),
++                    ),
++                  );
++                },
++              ),
++            ),
++          ),
+           PositionedDirectional(
+             end: -58,
+             top: -72,
+@@ -584,6 +615,28 @@ class _WelcomeHeaderState extends State<_WelcomeHeader>
+               ],
+             ),
+           ),
++          Positioned.fill(
++            child: IgnorePointer(
++              child: DecoratedBox(
++                decoration: BoxDecoration(
++                  borderRadius: BorderRadius.circular(26),
++                  border: Border.all(
++                    color: Colors.white.withValues(alpha: .13),
++                  ),
++                  gradient: LinearGradient(
++                    begin: Alignment.topCenter,
++                    end: Alignment.bottomCenter,
++                    colors: [
++                      Colors.white.withValues(alpha: .055),
++                      Colors.transparent,
++                      EliteColors.deepWine.withValues(alpha: .045),
++                    ],
++                    stops: const [0, .48, 1],
++                  ),
++                ),
++              ),
++            ),
++          ),
+         ],
+       ),
+     ),
+@@ -851,7 +904,31 @@ class _GradeCard extends StatelessWidget {
+             padding: const EdgeInsets.all(14),
+             decoration: BoxDecoration(
+               borderRadius: BorderRadius.circular(19),
+-              border: Border.all(color: EliteColors.line),
++              gradient: LinearGradient(
++                begin: AlignmentDirectional.topStart,
++                end: AlignmentDirectional.bottomEnd,
++                colors: [
++                  Colors.white,
++                  EliteColors.surface,
++                  EliteColors.goldPale.withValues(alpha: .24),
++                ],
++                stops: const [0, .72, 1],
++              ),
++              border: Border.all(
++                color: EliteColors.gold.withValues(alpha: .28),
++              ),
++              boxShadow: [
++                BoxShadow(
++                  color: EliteColors.wine.withValues(alpha: .035),
++                  blurRadius: 16,
++                  offset: const Offset(0, 6),
++                ),
++                BoxShadow(
++                  color: EliteColors.gold.withValues(alpha: .07),
++                  blurRadius: 16,
++                  spreadRadius: -8,
++                ),
++              ],
+             ),
+             child: Column(
+               mainAxisSize: MainAxisSize.min,
+diff --git a/flutter_app/lib/theme.dart b/flutter_app/lib/theme.dart
+index f8251bc..4d6fa8d 100644
+--- a/flutter_app/lib/theme.dart
++++ b/flutter_app/lib/theme.dart
+@@ -321,38 +321,142 @@ class HoverDepth extends StatefulWidget {
+ 
+ class _HoverDepthState extends State<HoverDepth> {
+   bool _isPressed = false;
++  double _tiltX = 0;
++  double _tiltY = 0;
++
++  void _resetTilt() {
++    if (_tiltX == 0 && _tiltY == 0) return;
++    setState(() {
++      _tiltX = 0;
++      _tiltY = 0;
++    });
++  }
+ 
+   @override
+-  Widget build(BuildContext context) => Listener(
+-    onPointerDown: (_) => setState(() => _isPressed = true),
+-    onPointerUp: (_) => setState(() => _isPressed = false),
+-    onPointerCancel: (_) => setState(() => _isPressed = false),
+-    child: AnimatedContainer(
+-      duration: const Duration(milliseconds: 120),
+-      curve: Curves.easeOut,
+-      transform: Matrix4.diagonal3Values(
+-        _isPressed ? .985 : 1,
+-        _isPressed ? .985 : 1,
+-        1,
+-      ),
+-      transformAlignment: Alignment.center,
+-      decoration: BoxDecoration(
+-        borderRadius: widget.borderRadius,
+-        boxShadow: [
+-          BoxShadow(
+-            color: EliteColors.deepWine.withValues(
+-              alpha: _isPressed ? .03 : .045,
++  Widget build(BuildContext context) => LayoutBuilder(
++    builder: (context, constraints) {
++      final reduceMotion = MediaQuery.disableAnimationsOf(context);
++      final duration = reduceMotion
++          ? Duration.zero
++          : const Duration(milliseconds: 160);
++      final pressed = !reduceMotion && _isPressed;
++      return MouseRegion(
++        onHover: (event) {
++          if (reduceMotion ||
++              _isPressed ||
++              !constraints.maxWidth.isFinite ||
++              constraints.maxWidth <= 0) {
++            return;
++          }
++          final width = constraints.maxWidth;
++          final height = constraints.maxHeight.isFinite
++              ? constraints.maxHeight
++              : 180.0;
++          if (height <= 0) return;
++          final horizontal = (event.localPosition.dx / width - .5)
++              .clamp(-.5, .5)
++              .toDouble();
++          final vertical = (event.localPosition.dy / height - .5)
++              .clamp(-.5, .5)
++              .toDouble();
++          final nextTiltX = -vertical * .045;
++          final nextTiltY = horizontal * .045;
++          if ((nextTiltX - _tiltX).abs() < .002 &&
++              (nextTiltY - _tiltY).abs() < .002) {
++            return;
++          }
++          setState(() {
++            _tiltX = nextTiltX;
++            _tiltY = nextTiltY;
++          });
++        },
++        onExit: (_) => _resetTilt(),
++        child: Listener(
++          onPointerDown: (_) => setState(() {
++            _isPressed = true;
++            _tiltX = 0;
++            _tiltY = 0;
++          }),
++          onPointerUp: (_) => setState(() => _isPressed = false),
++          onPointerCancel: (_) => setState(() => _isPressed = false),
++          child: AnimatedContainer(
++            duration: duration,
++            curve: Curves.easeOutCubic,
++            transform:
++                Matrix4.identity()
++                  ..setEntry(3, 2, .0012)
++                  ..rotateX(pressed ? -.012 : _tiltX)
++                  ..rotateY(pressed ? .012 : _tiltY)
++                  ..scale(
++                    pressed ? .985 : 1.0,
++                    pressed ? .985 : 1.0,
++                    1.0,
++                  ),
++            transformAlignment: Alignment.center,
++            decoration: BoxDecoration(
++              borderRadius: widget.borderRadius,
++              border: Border.all(
++                color: EliteColors.gold.withValues(
++                  alpha: pressed ? .28 : .13,
++                ),
++              ),
++              boxShadow: [
++                BoxShadow(
++                  color: EliteColors.deepWine.withValues(
++                    alpha: pressed ? .04 : .065,
++                  ),
++                  blurRadius:
++                      10 + widget.depth.clamp(1.0, 16.0).toDouble() * .55,
++                  offset: Offset(
++                    0,
++                    3 + widget.depth.clamp(1.0, 16.0).toDouble() * .18,
++                  ),
++                ),
++                BoxShadow(
++                  color: EliteColors.gold.withValues(
++                    alpha: pressed ? .11 : .055,
++                  ),
++                  blurRadius: 18,
++                  spreadRadius: -7,
++                ),
++              ],
+             ),
+-            blurRadius: 8 + widget.depth.clamp(1.0, 16.0).toDouble() * .35,
+-            offset: Offset(
+-              0,
+-              2.5 + widget.depth.clamp(1.0, 16.0).toDouble() * .16,
++            child: ClipRRect(
++              borderRadius: widget.borderRadius,
++              child: Stack(
++                fit: StackFit.passthrough,
++                children: [
++                  widget.child,
++                  Positioned.fill(
++                    child: IgnorePointer(
++                      child: DecoratedBox(
++                        decoration: BoxDecoration(
++                          borderRadius: widget.borderRadius,
++                          border: Border.all(
++                            color: Colors.white.withValues(
++                              alpha: pressed ? .22 : .14,
++                            ),
++                          ),
++                          gradient: LinearGradient(
++                            begin: Alignment.topCenter,
++                            end: Alignment.bottomCenter,
++                            colors: [
++                              Colors.white.withValues(alpha: .075),
++                              Colors.transparent,
++                              EliteColors.gold.withValues(alpha: .025),
++                            ],
++                          ),
++                        ),
++                      ),
++                    ),
++                  ),
++                ],
++              ),
+             ),
+           ),
+-        ],
+-      ),
+-      child: ClipRRect(borderRadius: widget.borderRadius, child: widget.child),
+-    ),
++        ),
++      );
++    },
+   );
+ }
+ 

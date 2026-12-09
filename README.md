@@ -43,7 +43,7 @@ flutter run --flavor production --dart-define-from-file=firebase-options.json
 npm run android:build
 ```
 
-يتطلب الأمر إعداد `flutter_app/firebase-options.json` بالقيم الحقيقية كما في قسم Firebase أدناه. ينتج ثلاثة ملفات في `flutter_app/build/app/outputs/flutter-apk/`: اختر `app-production-arm64-v8a-release.apk` لمعظم الهواتف الحديثة، أو الملف المطابق لمعمارية جهازك. ولإنشاء APK Debug للتطوير استخدم `npm run android:build:debug`. إعداد توقيع Release الحالي يستخدم مفتاح Debug، لذلك الناتج للاختبار والتثبيت المباشر وليس للنشر على Google Play.
+يتطلب الأمر إعداد `flutter_app/firebase-options.json` بالقيم الحقيقية كما في قسم Firebase أدناه. ينتج ثلاثة ملفات في `flutter_app/build/app/outputs/flutter-apk/`: اختر `app-production-arm64-v8a-release.apk` لمعظم الهواتف الحديثة، أو الملف المطابق لمعمارية جهازك. ولإنشاء APK Debug للتطوير استخدم `npm run android:build:debug`. يتطلب بناء Release ملف `flutter_app/android/key.properties` (انسخ `key.properties.example`) يشير إلى keystore حقيقي؛ وبدونه يفشل البناء برسالة واضحة.
 
 ### إعداد Firebase
 

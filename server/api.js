@@ -1289,9 +1289,9 @@ const apiServer = createServer(async (request, response) => {
         if (result.error) return jsonResponse(response, 400, { error: result.error })
         return jsonResponse(response, 201, { item: result.submission })
       } catch (error) {
-        const invalid = error instanceof SyntaxError || error.message.includes('حجم الطلب')
+        const invalid = error instanceof SyntaxError || error instanceof RangeError
         if (!invalid) console.error('Homework submission failed:', error.message)
-        return jsonResponse(response, invalid ? 400 : 500, {
+        return jsonResponse(response, error instanceof RangeError ? 413 : invalid ? 400 : 500, {
           error: invalid ? 'صيغة الطلب أو حجمه غير صالح.' : 'تعذر حفظ تسليم الواجب.',
         })
       }
@@ -1331,8 +1331,8 @@ const apiServer = createServer(async (request, response) => {
           ? jsonResponse(response, 201, { ok: true })
           : jsonResponse(response, result.status, { error: result.message })
       } catch (error) {
-        const invalid = error instanceof SyntaxError || error.message.includes('حجم الطلب')
-        return jsonResponse(response, invalid ? 400 : 500, {
+        const invalid = error instanceof SyntaxError || error instanceof RangeError
+        return jsonResponse(response, error instanceof RangeError ? 413 : invalid ? 400 : 500, {
           error: invalid ? 'صيغة الطلب أو حجمه غير صالح.' : 'تعذر حفظ الاعتراض.',
         })
       }
@@ -1581,7 +1581,7 @@ const apiServer = createServer(async (request, response) => {
       }
       return jsonResponse(response, 404, { error: 'المسار غير موجود.' })
     } catch (error) {
-      if (error instanceof SyntaxError || error.message.includes('حجم الطلب')) return jsonResponse(response, 400, { error: 'صيغة الطلب أو حجمه غير صالح.' })
+      if (error instanceof SyntaxError || error instanceof RangeError) return jsonResponse(response, error instanceof RangeError ? 413 : 400, { error: 'صيغة الطلب أو حجمه غير صالح.' })
       console.error('Student community request failed:', error.message)
       return jsonResponse(response, 500, { error: 'تعذر إتمام العملية. حاول مجدداً.' })
     }
@@ -1697,9 +1697,9 @@ const apiServer = createServer(async (request, response) => {
       }
       return jsonResponse(response, 200, { ok: true })
     } catch (error) {
-      const invalid = error instanceof SyntaxError || error.message.includes('حجم الطلب')
+      const invalid = error instanceof SyntaxError || error instanceof RangeError
       if (!invalid) console.error('Teacher learning content update failed:', error.message)
-      return jsonResponse(response, invalid ? 400 : 500, {
+      return jsonResponse(response, error instanceof RangeError ? 413 : invalid ? 400 : 500, {
         error: invalid ? 'صيغة الطلب أو حجمه غير صالح.' : 'تعذر حفظ المحتوى التعليمي.',
       })
     }
@@ -1863,8 +1863,8 @@ const apiServer = createServer(async (request, response) => {
         { ...performance, schedule: Array.isArray(grade?.schedule) ? grade.schedule : [], studyTips: tips, streakSettings },
       ))
     } catch (error) {
-      const badPayload = error instanceof SyntaxError || error.message.includes('حجم الطلب')
-      return jsonResponse(response, badPayload ? 400 : 500, { error: badPayload ? 'صيغة الملف الشخصي غير صحيحة.' : 'تعذر حفظ الملف الشخصي.' })
+      const badPayload = error instanceof SyntaxError || error instanceof RangeError
+      return jsonResponse(response, error instanceof RangeError ? 413 : badPayload ? 400 : 500, { error: badPayload ? 'صيغة الملف الشخصي غير صحيحة.' : 'تعذر حفظ الملف الشخصي.' })
     }
   }
   const googleStudentLogin = request.method === 'POST' && requestUrl.pathname === '/api/auth/google/student'
@@ -1975,8 +1975,10 @@ const apiServer = createServer(async (request, response) => {
         grade: subscription.grade ?? 'البكالوريا',
       })
     } catch (error) {
-      if (error instanceof SyntaxError || error.message.includes('حجم الطلب')) {
-        return jsonResponse(response, 400, { error: 'صيغة الطلب غير صحيحة.' })
+      if (error instanceof SyntaxError || error instanceof RangeError) {
+        return jsonResponse(response, error instanceof RangeError ? 413 : 400, {
+          error: error instanceof RangeError ? 'حجم الطلب أكبر من المسموح.' : 'صيغة الطلب غير صحيحة.',
+        })
       }
       if (error instanceof FirebaseConfigurationError) {
         console.error('Firebase authentication is not configured:', error.message)
@@ -2042,8 +2044,10 @@ const apiServer = createServer(async (request, response) => {
         grade: teacher.specialty || 'أستاذ',
       })
     } catch (error) {
-      if (error instanceof SyntaxError || error.message.includes('حجم الطلب')) {
-        return jsonResponse(response, 400, { error: 'صيغة الطلب غير صحيحة.' })
+      if (error instanceof SyntaxError || error instanceof RangeError) {
+        return jsonResponse(response, error instanceof RangeError ? 413 : 400, {
+          error: error instanceof RangeError ? 'حجم الطلب أكبر من المسموح.' : 'صيغة الطلب غير صحيحة.',
+        })
       }
       if (error instanceof FirebaseConfigurationError) {
         console.error('Firebase authentication is not configured:', error.message)

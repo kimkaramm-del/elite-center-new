@@ -1,0 +1,10 @@
+diff --git a/tests/worker-rewards-admin.test.js b/tests/worker-rewards-admin.test.js
+--- a/tests/worker-rewards-admin.test.js
++++ b/tests/worker-rewards-admin.test.js
+@@ -219,5 +219,5 @@
+   })
+   await createSession(env, {
+-    principalId: 'admin-one', role: 'admin', token: adminToken, lifetimeSeconds: 3600,
++    principalId: 'admin-one', role: 'admin', token: adminToken, lifetimeSeconds: 30 * 24 * 60 * 60,
+   })
+ }

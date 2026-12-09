@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -204,8 +206,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   crossAxisSpacing: 12,
                   childAspectRatio: 1 / textScale,
                 ),
-                itemBuilder: (context, index) =>
-                    _GradeCard(grade: visibleGrades[index], index: index),
+                itemBuilder: (context, index) => education.StaggeredReveal(
+                  index: index,
+                  child: _GradeCard(grade: visibleGrades[index], index: index),
+                ),
               ),
             const SizedBox(height: 28),
             _SectionRow(
@@ -456,6 +460,35 @@ class _WelcomeHeaderState extends State<_WelcomeHeader>
               ),
             ),
           ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _gridController,
+                builder: (context, _) {
+                  final progress = MediaQuery.disableAnimationsOf(context)
+                      ? .5
+                      : _gridController.value;
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: Alignment(
+                          -.72 + progress * 1.44,
+                          -.82 + progress * .38,
+                        ),
+                        radius: .96,
+                        colors: [
+                          Colors.white.withValues(alpha: .16),
+                          EliteColors.gold.withValues(alpha: .075),
+                          Colors.transparent,
+                        ],
+                        stops: const [0, .38, 1],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
           PositionedDirectional(
             end: -58,
             top: -72,
@@ -538,50 +571,120 @@ class _WelcomeHeaderState extends State<_WelcomeHeader>
                     ),
                   ],
                 ),
-                const SizedBox(height: 24),
-                Text(
-                  widget.student == null
-                      ? 'رحلتك التعليمية\nتبدأ بخطوة.'
-                      : 'أهلاً بعودتك،\n${widget.student?['studentName'] ?? 'طالبنا العزيز'}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.headlineMedium?.copyWith(color: Colors.white),
-                ),
-                if (widget.student != null &&
-                    widget.student!['performancePercentile'] is num) ...[
-                  const SizedBox(height: 7),
-                  DataPill(
-                    icon: Icons.emoji_events_outlined,
-                    label:
-                        'أفَضَل من ${(widget.student!['performancePercentile'] as num).round()}٪ من طلاب الصف',
-                    color: EliteColors.goldPale,
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Text(
-                  'اكتشف صفك وموادك، وتابع كل ما يساعدك على التقدم.',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(color: Colors.white70),
-                ),
-                const SizedBox(height: 17),
-                FilledButton.icon(
-                  onPressed: widget.onOpenStudentArea,
-                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                  label: Text(
-                    widget.student == null ? 'دخول الطالب' : 'مساحة الطالب',
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: EliteColors.wine,
-                    minimumSize: const Size(0, 44),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    textStyle: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
+                const SizedBox(height: 18),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final compact = constraints.maxWidth < 350;
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.student == null
+                                    ? 'رحلتك التعليمية\nتبدأ بخطوة.'
+                                    : 'أهلاً بعودتك،\n${widget.student?['studentName'] ?? 'طالبنا العزيز'}',
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.copyWith(
+                                      color: Colors.white,
+                                      fontSize: compact ? 21 : 25,
+                                      height: 1.25,
+                                    ),
+                              ),
+                              if (widget.student != null &&
+                                  widget.student!['performancePercentile'] is num) ...[
+                                const SizedBox(height: 7),
+                                DataPill(
+                                  icon: Icons.emoji_events_outlined,
+                                  label:
+                                      'أفَضَل من ${(widget.student!['performancePercentile'] as num).round()}٪ من طلاب الصف',
+                                  color: EliteColors.goldPale,
+                                ),
+                              ],
+                              const SizedBox(height: 8),
+                              Text(
+                                'اكتشف صفك وموادك، وتابع كل ما يساعدك على التقدم.',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium
+                                    ?.copyWith(
+                                      color: Colors.white70,
+                                      fontSize: compact ? 11 : 12,
+                                    ),
+                              ),
+                              const SizedBox(height: 14),
+                              FilledButton.icon(
+                                onPressed: widget.onOpenStudentArea,
+                                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                                label: Text(
+                                  widget.student == null
+                                      ? 'دخول الطالب'
+                                      : 'مساحة الطالب',
+                                ),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: EliteColors.wine,
+                                  minimumSize: const Size(0, 44),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  textStyle: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(width: compact ? 2 : 7),
+                        SizedBox(
+                          width: compact ? 94 : 126,
+                          height: 142,
+                          child: ExcludeSemantics(
+                            child: AnimatedBuilder(
+                              animation: _gridController,
+                              builder: (context, _) => CustomPaint(
+                                painter: _LearningScenePainter(
+                                  progress: MediaQuery.disableAnimationsOf(context)
+                                      ? 0
+                                      : _gridController.value,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ],
+            ),
+          ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(26),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: .13),
+                  ),
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.white.withValues(alpha: .055),
+                      Colors.transparent,
+                      EliteColors.deepWine.withValues(alpha: .045),
+                    ],
+                    stops: const [0, .48, 1],
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -647,6 +750,180 @@ class _ElectricalGridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ElectricalGridPainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
+
+class _LearningScenePainter extends CustomPainter {
+  const _LearningScenePainter({required this.progress});
+
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scaleX = size.width / 150;
+    final scaleY = size.height / 150;
+    canvas.save();
+    canvas.scale(scaleX, scaleY);
+
+    final drift = math.sin(progress * math.pi * 2) * 3.2;
+    final shadowPaint = Paint()
+      ..color = Colors.black.withValues(alpha: .22)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9);
+    canvas.drawOval(
+      Rect.fromLTWH(12, 118 + drift * .2, 128, 19),
+      shadowPaint,
+    );
+
+    // Layered wine cover gives the open book a visible 3D base.
+    _polygon(canvas, const [
+      Offset(9, 70),
+      Offset(72, 81),
+      Offset(72, 132),
+      Offset(10, 118),
+    ], EliteColors.deepWine);
+    _polygon(canvas, const [
+      Offset(72, 81),
+      Offset(139, 67),
+      Offset(137, 116),
+      Offset(72, 132),
+    ], EliteColors.wine);
+
+    canvas.save();
+    canvas.translate(0, drift);
+    _polygon(canvas, const [
+      Offset(13, 61),
+      Offset(72, 73),
+      Offset(72, 121),
+      Offset(13, 108),
+    ], EliteColors.surface, shadow: true);
+    _polygon(canvas, const [
+      Offset(72, 73),
+      Offset(135, 59),
+      Offset(135, 108),
+      Offset(72, 121),
+    ], const Color(0xFFFFF8E9), shadow: true);
+
+    final pageLine = Paint()
+      ..color = EliteColors.gold.withValues(alpha: .45)
+      ..strokeWidth = 1;
+    for (var index = 0; index < 4; index++) {
+      final y = 81.0 + index * 8;
+      canvas.drawLine(Offset(23, y), Offset(64, y + 8), pageLine);
+      canvas.drawLine(Offset(81, y + 8), Offset(124, y), pageLine);
+    }
+    canvas.drawLine(
+      const Offset(72, 73),
+      const Offset(72, 121),
+      Paint()
+        ..color = EliteColors.gold
+        ..strokeWidth = 2.1,
+    );
+    canvas.restore();
+
+    // Floating study tiles.
+    _tile(canvas, const Rect.fromLTWH(8, 24, 34, 34), 'π', -0.13);
+    _tile(canvas, const Rect.fromLTWH(105, 13, 36, 34), 'A+', 0.10);
+    _tile(canvas, const Rect.fromLTWH(119, 88, 25, 25), '✦', 0.08, small: true);
+
+    // A slender golden pencil hovering above the pages.
+    canvas.save();
+    canvas.translate(111, 63 + drift * .45);
+    canvas.rotate(.48);
+    final pencilRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-4, -34, 8, 68),
+      const Radius.circular(4),
+    );
+    canvas.drawRRect(
+      pencilRect,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFF9A6B37), Color(0xFFF2D59A), Color(0xFFA36C39)],
+        ).createShader(const Rect.fromLTWH(-4, -34, 8, 68)),
+    );
+    _polygon(canvas, const [
+      Offset(-3.5, 33),
+      Offset(3.5, 33),
+      Offset(0, 42),
+    ], const Color(0xFFEAD2A8));
+    canvas.restore();
+
+    _spark(canvas, const Offset(52, 18), 2.2);
+    _spark(canvas, Offset(91, 126 + drift * .3), 1.8);
+    _spark(canvas, const Offset(18, 91), 1.5);
+    canvas.restore();
+  }
+
+  void _polygon(
+    Canvas canvas,
+    List<Offset> points,
+    Color color, {
+    bool shadow = false,
+  }) {
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (final point in points.skip(1)) {
+      path.lineTo(point.dx, point.dy);
+    }
+    path.close();
+    final paint = Paint()..color = color;
+    if (shadow) canvas.drawShadow(path, Colors.black.withValues(alpha: .18), 5, true);
+    canvas.drawPath(path, paint);
+  }
+
+  void _tile(
+    Canvas canvas,
+    Rect rect,
+    String label,
+    double angle, {
+    bool small = false,
+  }) {
+    canvas.save();
+    canvas.translate(rect.center.dx, rect.center.dy);
+    canvas.rotate(angle);
+    final tile = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset.zero, width: rect.width, height: rect.height),
+      const Radius.circular(9),
+    );
+    canvas.drawRRect(
+      tile,
+      Paint()
+        ..color = Colors.white.withValues(alpha: .13)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawRRect(
+      tile,
+      Paint()
+        ..color = EliteColors.goldPale.withValues(alpha: .62)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: small ? const Color(0xFFB8DFC9) : EliteColors.goldPale,
+          fontSize: small ? 13 : 17,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    painter.paint(canvas, Offset(-painter.width / 2, -painter.height / 2));
+    canvas.restore();
+  }
+
+  void _spark(Canvas canvas, Offset position, double radius) {
+    canvas.drawCircle(
+      position,
+      radius * 2.2,
+      Paint()
+        ..color = EliteColors.goldPale.withValues(alpha: .16)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+    );
+    canvas.drawCircle(position, radius, Paint()..color = EliteColors.goldPale);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LearningScenePainter oldDelegate) =>
       oldDelegate.progress != progress;
 }
 
@@ -851,7 +1128,31 @@ class _GradeCard extends StatelessWidget {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(19),
-              border: Border.all(color: EliteColors.line),
+              gradient: LinearGradient(
+                begin: AlignmentDirectional.topStart,
+                end: AlignmentDirectional.bottomEnd,
+                colors: [
+                  Colors.white,
+                  EliteColors.surface,
+                  EliteColors.goldPale.withValues(alpha: .24),
+                ],
+                stops: const [0, .72, 1],
+              ),
+              border: Border.all(
+                color: EliteColors.gold.withValues(alpha: .28),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: EliteColors.wine.withValues(alpha: .035),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+                BoxShadow(
+                  color: EliteColors.gold.withValues(alpha: .07),
+                  blurRadius: 16,
+                  spreadRadius: -8,
+                ),
+              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,

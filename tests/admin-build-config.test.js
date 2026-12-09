@@ -87,6 +87,7 @@ test('builds the staging panel into isolated output without private values', (t)
     'build-config.js',
     'build.mjs',
     'index.html',
+    'navigation.css',
     'styles.css',
   ]) {
     copyFileSync(
@@ -113,6 +114,7 @@ test('builds the staging panel into isolated output without private values', (t)
   assert.deepEqual(assets, [
     'app.js',
     'index.html',
+    'navigation.css',
     'runtime-config.js',
     'styles.css',
   ])

@@ -186,13 +186,26 @@ ThemeData buildEliteTheme() {
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 68,
+      height: 74,
       elevation: 0,
       backgroundColor: EliteColors.surface,
-      indicatorColor: EliteColors.secondarySurface,
-      labelTextStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-      ),
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: EliteColors.goldPale,
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return TextStyle(
+          color: selected ? EliteColors.wine : EliteColors.muted,
+          fontSize: 11,
+          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+        );
+      }),
+      iconTheme: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return IconThemeData(
+          color: selected ? EliteColors.wine : EliteColors.muted,
+          size: selected ? 23 : 21,
+        );
+      }),
     ),
     dividerTheme: const DividerThemeData(
       color: EliteColors.line,
@@ -321,38 +334,140 @@ class HoverDepth extends StatefulWidget {
 
 class _HoverDepthState extends State<HoverDepth> {
   bool _isPressed = false;
+  double _tiltX = 0;
+  double _tiltY = 0;
+
+  void _resetTilt() {
+    if (_tiltX == 0 && _tiltY == 0) return;
+    setState(() {
+      _tiltX = 0;
+      _tiltY = 0;
+    });
+  }
 
   @override
-  Widget build(BuildContext context) => Listener(
-    onPointerDown: (_) => setState(() => _isPressed = true),
-    onPointerUp: (_) => setState(() => _isPressed = false),
-    onPointerCancel: (_) => setState(() => _isPressed = false),
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      curve: Curves.easeOut,
-      transform: Matrix4.diagonal3Values(
-        _isPressed ? .985 : 1,
-        _isPressed ? .985 : 1,
-        1,
-      ),
-      transformAlignment: Alignment.center,
-      decoration: BoxDecoration(
-        borderRadius: widget.borderRadius,
-        boxShadow: [
-          BoxShadow(
-            color: EliteColors.deepWine.withValues(
-              alpha: _isPressed ? .03 : .045,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final reduceMotion = MediaQuery.disableAnimationsOf(context);
+      final duration = reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 160);
+      final pressed = !reduceMotion && _isPressed;
+      return MouseRegion(
+        onHover: (event) {
+          if (reduceMotion ||
+              _isPressed ||
+              !constraints.maxWidth.isFinite ||
+              constraints.maxWidth <= 0) {
+            return;
+          }
+          final width = constraints.maxWidth;
+          final height = constraints.maxHeight.isFinite
+              ? constraints.maxHeight
+              : 180.0;
+          if (height <= 0) return;
+          final horizontal = (event.localPosition.dx / width - .5)
+              .clamp(-.5, .5)
+              .toDouble();
+          final vertical = (event.localPosition.dy / height - .5)
+              .clamp(-.5, .5)
+              .toDouble();
+          final nextTiltX = -vertical * .045;
+          final nextTiltY = horizontal * .045;
+          if ((nextTiltX - _tiltX).abs() < .002 &&
+              (nextTiltY - _tiltY).abs() < .002) {
+            return;
+          }
+          setState(() {
+            _tiltX = nextTiltX;
+            _tiltY = nextTiltY;
+          });
+        },
+        onExit: (_) => _resetTilt(),
+        child: Listener(
+          onPointerDown: (_) => setState(() {
+            _isPressed = true;
+            _tiltX = 0;
+            _tiltY = 0;
+          }),
+          onPointerUp: (_) => setState(() => _isPressed = false),
+          onPointerCancel: (_) => setState(() => _isPressed = false),
+          child: AnimatedContainer(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, .0012)
+              ..rotateX(pressed ? -.012 : _tiltX)
+              ..rotateY(pressed ? .012 : _tiltY)
+              ..scaleByDouble(
+                pressed ? .985 : 1.0,
+                pressed ? .985 : 1.0,
+                1.0,
+                1.0,
+              ),
+            transformAlignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: widget.borderRadius,
+              border: Border.all(
+                color: EliteColors.gold.withValues(alpha: pressed ? .28 : .13),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: EliteColors.deepWine.withValues(
+                    alpha: pressed ? .04 : .065,
+                  ),
+                  blurRadius:
+                      10 + widget.depth.clamp(1.0, 16.0).toDouble() * .55,
+                  offset: Offset(
+                    0,
+                    3 + widget.depth.clamp(1.0, 16.0).toDouble() * .18,
+                  ),
+                ),
+                BoxShadow(
+                  color: EliteColors.gold.withValues(
+                    alpha: pressed ? .11 : .055,
+                  ),
+                  blurRadius: 18,
+                  spreadRadius: -7,
+                ),
+              ],
             ),
-            blurRadius: 8 + widget.depth.clamp(1.0, 16.0).toDouble() * .35,
-            offset: Offset(
-              0,
-              2.5 + widget.depth.clamp(1.0, 16.0).toDouble() * .16,
+            child: ClipRRect(
+              borderRadius: widget.borderRadius,
+              child: Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  widget.child,
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: widget.borderRadius,
+                          border: Border.all(
+                            color: Colors.white.withValues(
+                              alpha: pressed ? .22 : .14,
+                            ),
+                          ),
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.white.withValues(alpha: .075),
+                              Colors.transparent,
+                              EliteColors.gold.withValues(alpha: .025),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
-      ),
-      child: ClipRRect(borderRadius: widget.borderRadius, child: widget.child),
-    ),
+        ),
+      );
+    },
   );
 }
 

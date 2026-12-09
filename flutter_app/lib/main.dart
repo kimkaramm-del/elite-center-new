@@ -451,40 +451,72 @@ class _EliteNavigationBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SafeArea(
     top: false,
-    child: NavigationBar(
-      selectedIndex: selectedIndex,
-      animationDuration: const Duration(milliseconds: 180),
-      onDestinationSelected: onSelected,
-      destinations: [
-        const NavigationDestination(
-          icon: Icon(Icons.home_outlined),
-          selectedIcon: Icon(Icons.home_rounded),
-          label: 'الرئيسية',
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 7, 14, 9),
+      child: Container(
+        decoration: BoxDecoration(
+          color: EliteColors.surface,
+          borderRadius: BorderRadius.circular(25),
+          border: Border.all(color: EliteColors.line.withValues(alpha: .9)),
+          boxShadow: [
+            BoxShadow(
+              color: EliteColors.deepWine.withValues(alpha: .09),
+              blurRadius: 26,
+              offset: const Offset(0, 9),
+            ),
+            BoxShadow(
+              color: Colors.white.withValues(alpha: .8),
+              blurRadius: 1,
+              offset: const Offset(0, -1),
+            ),
+          ],
         ),
-        NavigationDestination(
-          icon: Icon(Icons.auto_stories_outlined),
-          selectedIcon: Icon(Icons.auto_stories_rounded),
-          label: 'المواد',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.forum_outlined),
-          selectedIcon: Icon(Icons.forum_rounded),
-          label: 'الموجز',
-        ),
-        NavigationDestination(
-          icon: Badge(
-            isLabelVisible: unreadNotifications > 0,
-            label: Text('$unreadNotifications'),
-            child: const Icon(Icons.person_outline_rounded),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(25),
+          child: NavigationBar(
+            height: 74,
+            elevation: 0,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            indicatorColor: EliteColors.goldPale.withValues(alpha: .9),
+            selectedIndex: selectedIndex,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            animationDuration: const Duration(milliseconds: 320),
+            onDestinationSelected: onSelected,
+            destinations: [
+              const NavigationDestination(
+                icon: Icon(Icons.home_outlined),
+                selectedIcon: Icon(Icons.home_rounded),
+                label: 'الرئيسية',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.auto_stories_outlined),
+                selectedIcon: Icon(Icons.auto_stories_rounded),
+                label: 'المواد',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.forum_outlined),
+                selectedIcon: Icon(Icons.forum_rounded),
+                label: 'الموجز',
+              ),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: unreadNotifications > 0,
+                  label: Text('$unreadNotifications'),
+                  child: const Icon(Icons.person_outline_rounded),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: unreadNotifications > 0,
+                  label: Text('$unreadNotifications'),
+                  child: const Icon(Icons.person_rounded),
+                ),
+                label: 'حسابي',
+              ),
+            ],
           ),
-          selectedIcon: Badge(
-            isLabelVisible: unreadNotifications > 0,
-            label: Text('$unreadNotifications'),
-            child: const Icon(Icons.person_rounded),
-          ),
-          label: 'حسابي',
         ),
-      ],
+      ),
     ),
   );
 }

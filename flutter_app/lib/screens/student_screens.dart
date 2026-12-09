@@ -2013,6 +2013,7 @@ class _StudentContentScreenState extends State<StudentContentScreen> {
     );
     if (confirmed != true) return;
     final items = await _items;
+    if (!mounted) return;
     final updated = [...items]..removeAt(index);
     await _saveTeacherEntries(updated);
   }

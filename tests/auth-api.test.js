@@ -1021,6 +1021,29 @@ test('does not save a Google registration until the server verifies its Firebase
   assert.equal(readStoredData('requests').length, requestsBefore.length)
 })
 
+test('returns 413 for oversized bodies on admin login and Google student login', async () => {
+  const adminOversized = await fetch(`${baseUrl}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 'x'.repeat(3000) }),
+  })
+  assert.equal(adminOversized.status, 413)
+
+  const googleOversized = await fetch(`${baseUrl}/api/auth/google/student`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ idToken: 'x'.repeat(20_000) }),
+  })
+  assert.equal(googleOversized.status, 413)
+
+  const googleMalformed = await fetch(`${baseUrl}/api/auth/google/student`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{',
+  })
+  assert.equal(googleMalformed.status, 400)
+})
+
 test('distinguishes malformed JSON and oversized request bodies', async () => {
   const malformed = await fetch(`${baseUrl}/api/staff/login`, {
     method: 'POST',

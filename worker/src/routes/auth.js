@@ -1,5 +1,5 @@
 import { jsonResponse } from '../security.js'
-import { createAccessCode } from '../auth/access-code.js'
+import { createAccessCode, hashAccessCode, matchesAccessCode } from '../auth/access-code.js'
 import { createSession, findSession, revokeSession } from '../auth/sessions.js'
 import { createFirebaseBridge, FirebaseBridgeError } from '../services/firebase-bridge.js'
 
@@ -25,7 +25,7 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
       return await googleTeacherLogin(request, env, dependencies)
     }
     if (request.method === 'POST' && url.pathname === '/api/verify-code') {
-      return await verifyCode(request, env, dependencies)
+      return await verifyCode(request, env)
     }
     if (request.method === 'GET' && url.pathname === '/api/session') {
       return await currentSession(request, env)
@@ -52,7 +52,7 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
       return await logout(request, env, 'elite_staff_session')
     }
     if (request.method === 'POST' && url.pathname === '/api/admin/requests') {
-      return await approveRegistration(request, env, dependencies)
+      return await approveRegistration(request, env)
     }
     const teacherMatch = url.pathname.match(/^\/api\/admin\/teachers\/([^/]{1,384})$/)
     if (request.method === 'PATCH' && teacherMatch) {
@@ -98,7 +98,7 @@ async function googleStudentLogin(request, env, dependencies) {
   `).bind(identity.uid).first()
   let subscription = null
   if (typeof payload?.instituteCode === 'string' && payload.instituteCode.trim()) {
-    subscription = await matchingSubscription(env, identity.email, payload.instituteCode, bridge)
+    subscription = await matchingSubscription(env, identity.email, payload.instituteCode)
     if (!subscription) {
       return jsonResponse(request, env, { error: 'Institute code is invalid or does not match the verified email.' }, 403)
     }
@@ -226,15 +226,14 @@ async function googleTeacherLogin(request, env, dependencies) {
   }, identity.email)
 }
 
-async function verifyCode(request, env, dependencies) {
+async function verifyCode(request, env) {
   const payload = await readJsonBody(request, 2_000)
   const email = normalizedEmail(payload?.email)
   const code = typeof payload?.code === 'string' ? payload.code.trim().toUpperCase() : ''
   if (!validEmail(email) || !/^[A-Z0-9-]{12,64}$/.test(code)) {
     return jsonResponse(request, env, { error: 'Enter a valid email and access code.' }, 400)
   }
-  const bridge = getBridge(env, dependencies)
-  const subscription = await matchingSubscription(env, email, code, bridge)
+  const subscription = await matchingSubscription(env, email, code)
   if (!subscription) return jsonResponse(request, env, { error: 'Access code is invalid.' }, 403)
   return issueStudentSession(request, env, subscription, email, {
     studentName: subscription.student_name ?? 'طالب',
@@ -384,7 +383,7 @@ async function logout(request, env, cookieName) {
   return response
 }
 
-async function approveRegistration(request, env, dependencies) {
+async function approveRegistration(request, env) {
   const authenticated = await requireAdmin(request, env)
   if (authenticated.response) return authenticated.response
   const payload = await readJsonBody(request, 12_000)
@@ -409,7 +408,7 @@ async function approveRegistration(request, env, dependencies) {
       return jsonResponse(request, env, { error: 'A valid email is required before approval.' }, 400)
     }
     code = createAccessCode()
-    const hashes = await getBridge(env, dependencies).hashAccessCode(code)
+    const hashes = await hashAccessCode(code)
     if (subscription) {
       await env.DB.prepare(`
         UPDATE subscriptions SET code_salt = ?, code_hash = ?, active = 1, updated_at = ?
@@ -619,13 +618,13 @@ async function activeSubscription(env, id) {
   return env.DB.prepare('SELECT * FROM subscriptions WHERE id = ? AND active = 1').bind(id).first()
 }
 
-async function matchingSubscription(env, email, code, bridge) {
+async function matchingSubscription(env, email, code) {
   if (!/^[A-Z0-9-]{12,64}$/.test(code)) return null
   const subscriptions = await env.DB.prepare(`
     SELECT * FROM subscriptions WHERE lower(email) = ? AND active = 1
   `).bind(email).all()
   for (const subscription of subscriptions.results) {
-    if (await bridge.matchesAccessCode(code, {
+    if (await matchesAccessCode(code, {
       codeSalt: subscription.code_salt,
       codeHash: subscription.code_hash,
     })) return subscription

@@ -1,4 +1,4 @@
-import { createAccessCode } from '../auth/access-code.js'
+import { createAccessCode, hashAccessCode } from '../auth/access-code.js'
 import { cookieCsrfIsValid, getRequestToken } from '../auth/request.js'
 import { findSession } from '../auth/sessions.js'
 import { readCatalog } from '../db/catalog.js'
@@ -21,9 +21,9 @@ export async function handleSubscriptionRoute(request, env, dependencies = {}) {
   } else if (request.method === 'DELETE' && requestMatch) {
     action = () => deleteRegistration(request, env, requestMatch[1])
   } else if (request.method === 'POST' && pathname === '/api/admin/codes') {
-    action = () => createSubscription(request, env, bridge)
+    action = () => createSubscription(request, env)
   } else if (['PATCH', 'DELETE'].includes(request.method) && codeMatch) {
-    action = () => changeSubscription(request, env, bridge, codeMatch[1])
+    action = () => changeSubscription(request, env, codeMatch[1])
   } else {
     return null
   }
@@ -141,12 +141,12 @@ async function deleteRegistration(request, env, id) {
     : fail(request, env, 'الطلب غير موجود.', 404)
 }
 
-async function createSubscription(request, env, bridge) {
+async function createSubscription(request, env) {
   const payload = await readJson(request, 4_000)
   const fields = subscriptionFields(payload, {})
   if (!fields) return fail(request, env, 'أدخل بريداً صحيحاً واسم الطالب والمرحلة.', 400)
   const code = createAccessCode()
-  const hashes = await bridge().hashAccessCode(code)
+  const hashes = await hashAccessCode(code)
   const id = crypto.randomUUID()
   const createdAt = new Date(currentTime(env)).toISOString()
   const inserted = await env.DB.prepare(`
@@ -160,7 +160,7 @@ async function createSubscription(request, env, bridge) {
   return jsonResponse(request, env, { item: await summary(env.DB, id), code }, 201)
 }
 
-async function changeSubscription(request, env, bridge, id) {
+async function changeSubscription(request, env, id) {
   const current = await env.DB.prepare('SELECT * FROM subscriptions WHERE id = ?').bind(id).first()
   if (!current) return fail(request, env, 'الاشتراك غير موجود.', 404)
 
@@ -188,7 +188,7 @@ async function changeSubscription(request, env, bridge, id) {
   }
   if (payload.action === 'reissue') {
     const code = createAccessCode()
-    const hashes = await bridge().hashAccessCode(code)
+    const hashes = await hashAccessCode(code)
     await env.DB.batch([
       env.DB.prepare(`
         UPDATE subscriptions SET code_salt = ?, code_hash = ?, active = 1, updated_at = ? WHERE id = ?

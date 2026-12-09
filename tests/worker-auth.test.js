@@ -335,13 +335,6 @@ test('approves registration only through an admin session', async () => {
        '1', 'Synthetic Grade', 'center', '[]', '[]', 'pending', '', ?, ?)
   `).run('2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
   const env = { DB: adapter }
-  const dependencies = {
-    bridge: {
-      async hashAccessCode() {
-        return { codeSalt: 'a'.repeat(32), codeHash: 'b'.repeat(128) }
-      },
-    },
-  }
 
   try {
     const unauthorized = await authRoutes.handleAuthRoute(
@@ -351,7 +344,6 @@ test('approves registration only through an admin session', async () => {
         body: JSON.stringify({ id: 'request-a', status: 'approved' }),
       }),
       env,
-      dependencies,
     )
     assert.equal(unauthorized.status, 401)
     assert.equal(database.prepare('SELECT status FROM registration_requests').get().status, 'pending')
@@ -373,7 +365,6 @@ test('approves registration only through an admin session', async () => {
         body: JSON.stringify({ id: 'request-a', status: 'approved' }),
       }),
       env,
-      dependencies,
     )
     const result = await approved.json()
     assert.equal(approved.status, 200)
@@ -404,21 +395,6 @@ test('prevents concurrent approvals from creating duplicate subscriptions', asyn
     token,
     lifetimeSeconds: 28_800,
   })
-  let hashCalls = 0
-  let releaseHashes
-  const hashesReady = new Promise((resolve) => {
-    releaseHashes = resolve
-  })
-  const dependencies = {
-    bridge: {
-      async hashAccessCode() {
-        hashCalls += 1
-        if (hashCalls === 2) releaseHashes()
-        await hashesReady
-        return { codeSalt: 'a'.repeat(32), codeHash: 'b'.repeat(128) }
-      },
-    },
-  }
   const makeRequest = () => new Request('https://worker.test/api/admin/requests', {
     method: 'POST',
     headers: {
@@ -430,8 +406,8 @@ test('prevents concurrent approvals from creating duplicate subscriptions', asyn
 
   try {
     const responses = await Promise.all([
-      authRoutes.handleAuthRoute(makeRequest(), env, dependencies),
-      authRoutes.handleAuthRoute(makeRequest(), env, dependencies),
+      authRoutes.handleAuthRoute(makeRequest(), env),
+      authRoutes.handleAuthRoute(makeRequest(), env),
     ])
     assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409])
     assert.equal(database.prepare(

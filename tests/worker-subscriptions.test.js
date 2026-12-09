@@ -1,38 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { test } from 'node:test'
 import Database from 'better-sqlite3'
 import worker from '../worker/src/index.js'
+import { matchesAccessCode } from '../worker/src/auth/access-code.js'
 import { createSession } from '../worker/src/auth/sessions.js'
-import { createWorkerBridge, hashAccessCode, matchesAccessCode } from '../server/worker-bridge.js'
 
 const origin = 'https://worker.test'
-const secret = 'synthetic-bridge-secret-with-32-bytes!'
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
-test('registers, approves, signs in with the code, and manages the subscription', async (t) => {
+test('registers, approves, signs in with the code, and manages the subscription without a bridge', async () => {
   const env = createEnv()
-  const nonces = new Set()
-  const bridge = createWorkerBridge({
-    keys: { test: secret },
-    store: { consumeNonce: (nonce) => !nonces.has(nonce) && Boolean(nonces.add(nonce)) },
-    dependencies: { hashAccessCode, matchesAccessCode },
-  })
-  const server = createServer(async (request, response) => {
-    const chunks = []
-    for await (const chunk of request) chunks.push(chunk)
-    const result = await bridge.handle({
-      method: request.method, path: request.url, headers: request.headers, body: Buffer.concat(chunks),
-    })
-    response.writeHead(result.status, { 'content-type': 'application/json' })
-    response.end(JSON.stringify(result.body))
-  })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => server.close())
-  Object.assign(env, {
-    BRIDGE_URL: `http://127.0.0.1:${server.address().port}`, BRIDGE_KEY_ID: 'test', BRIDGE_SECRET: secret,
-  })
   await createSession(env, { principalId: 'admin', role: 'admin', token: 'administrator-session-token', lifetimeSeconds: 3600 })
   const admin = { authorization: 'Bearer administrator-session-token' }
   const call = (path, method, body, headers = {}) => worker.fetch(new Request(`${origin}${path}`, {
@@ -66,7 +44,7 @@ test('registers, approves, signs in with the code, and manages the subscription'
   assert.equal((await call(`/api/admin/requests/${id}`, 'DELETE', null, admin)).status, 200)
 })
 
-test('limits registrations and reports an unconfigured bridge clearly', async () => {
+test('limits registrations and reports unconfigured Google verification clearly', async () => {
   const env = createEnv()
   const send = (path, body, headers = {}) => worker.fetch(new Request(`${origin}${path}`, {
     method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
@@ -77,10 +55,10 @@ test('limits registrations and reports an unconfigured bridge clearly', async ()
     })
     assert.equal(response.status, index < 4 ? 201 : 429)
   }
-  await createSession(env, { principalId: 'admin', role: 'admin', token: 'administrator-session-token', lifetimeSeconds: 3600 })
-  const response = await send('/api/admin/codes', { studentName: 'A', email: 'a@example.test', grade: 'G' },
-    { authorization: 'Bearer administrator-session-token' })
+  env.raw.exec('DELETE FROM registration_attempts')
+  const response = await send('/api/requests', { googleIdToken: 'synthetic-token' })
   assert.equal(response.status, 503)
+  assert.equal(await matchesAccessCode('ELITE-0123456789ABCDEF', { codeSalt: 'salt', codeHash: 'a'.repeat(128) }), false)
 })
 
 function createEnv() {

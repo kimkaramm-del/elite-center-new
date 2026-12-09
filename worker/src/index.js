@@ -8,6 +8,7 @@ import { handleRecordRoute } from './routes/records.js'
 import { handleTeacherContentRoute } from './routes/teacher-content.js'
 import { handleProfileRoute } from './routes/profile.js'
 import { handleRewardRoute } from './routes/rewards.js'
+import { handleAdminRewardsRoute } from './routes/rewards-admin.js'
 import { handleCatalogRoute } from './routes/catalog.js'
 import { ImportValidationError, importD1Bundle } from './db/import.js'
 
@@ -69,6 +70,9 @@ export default {
     if (request.method === 'GET' && url.pathname === '/api/health') {
       return jsonResponse(request, env, { ok: true })
     }
+
+    const adminRewardsResponse = await handleAdminRewardsRoute(request, env)
+    if (adminRewardsResponse) return adminRewardsResponse
 
     const adminResponse = await handleAdminRoute(request, env)
     if (adminResponse) return adminResponse

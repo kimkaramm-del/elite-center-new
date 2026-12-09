@@ -4,6 +4,7 @@ import { handleAuthRoute } from './routes/auth.js'
 import { handleCommunityRoute } from './routes/community.js'
 import { handleSubscriptionRoute } from './routes/subscriptions.js'
 import { handleAnnouncementRoute } from './routes/announcements.js'
+import { handleRecordRoute } from './routes/records.js'
 import { handleCatalogRoute } from './routes/catalog.js'
 import { ImportValidationError, importD1Bundle } from './db/import.js'
 
@@ -74,6 +75,9 @@ export default {
 
     const announcementResponse = await handleAnnouncementRoute(request, env)
     if (announcementResponse) return announcementResponse
+
+    const recordResponse = await handleRecordRoute(request, env)
+    if (recordResponse) return recordResponse
 
     const authResponse = await handleAuthRoute(request, env)
     if (authResponse) return authResponse

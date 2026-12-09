@@ -2,7 +2,7 @@ import { emptyRewards } from '../../../server/rewards.js'
 import { readCatalog } from './catalog.js'
 
 export async function readDashboard(db) {
-  const [catalog, requests, subscriptions, staff, teachers, announcements, reports, posts] =
+  const [catalog, requests, subscriptions, staff, teachers, announcements, reports, posts, marks, imports] =
     await Promise.all([
       readCatalog(db),
       rows(db, 'SELECT * FROM registration_requests ORDER BY created_at DESC'),
@@ -12,6 +12,8 @@ export async function readDashboard(db) {
       rows(db, 'SELECT * FROM announcements ORDER BY created_at DESC'),
       rows(db, 'SELECT * FROM community_reports ORDER BY created_at DESC'),
       rows(db, 'SELECT * FROM community_posts ORDER BY created_at DESC'),
+      rows(db, 'SELECT * FROM marks ORDER BY date DESC, created_at DESC'),
+      rows(db, 'SELECT import_json FROM mark_imports ORDER BY imported_at'),
     ])
   return {
     catalog,
@@ -86,9 +88,20 @@ export async function readDashboard(db) {
       createdAt: row.created_at,
       hiddenAt: row.hidden_at,
     })),
+    marks: marks.map((row) => ({
+      id: row.id,
+      subscriptionId: row.subscription_id,
+      subject: row.subject,
+      exam: row.exam,
+      term: row.term,
+      score: row.score,
+      maxScore: row.max_score,
+      date: row.date,
+      batchId: row.batch_id,
+      createdAt: row.created_at,
+    })),
+    imports: imports.map((row) => parse(row.import_json, {})),
     // Not migrated to D1 yet.
-    marks: [],
-    imports: [],
     rewards: emptyRewards(),
   }
 }

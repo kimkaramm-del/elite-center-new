@@ -1,4 +1,5 @@
 import { jsonResponse } from '../security.js'
+import { createAccessCode } from '../auth/access-code.js'
 import { createSession, findSession, revokeSession } from '../auth/sessions.js'
 import { createFirebaseBridge, FirebaseBridgeError } from '../services/firebase-bridge.js'
 
@@ -64,15 +65,15 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
     if (request.method === 'GET' && requestMatch) {
       return await getRequestStatus(request, env, requestMatch[1])
     }
-    if (request.method === 'POST' && url.pathname === '/api/requests') {
-      return jsonResponse(request, env, { error: 'Registration catalog is unavailable.' }, 503)
-    }
   } catch (error) {
     if (error instanceof SyntaxError) {
       return jsonResponse(request, env, { error: 'Request payload is invalid.' }, 400)
     }
     if (error instanceof RangeError) {
       return jsonResponse(request, env, { error: 'Request is too large.' }, 413)
+    }
+    if (error instanceof FirebaseBridgeError) {
+      return jsonResponse(request, env, { error: 'خدمة التحقق غير متاحة حالياً.' }, error.status)
     }
     throw error
   }
@@ -776,12 +777,6 @@ function constantTimeStringEqual(left, right) {
 function createToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
   return encodeBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-}
-
-function createAccessCode() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-  return `ELITE-${hex.toUpperCase()}`
 }
 
 function encodeBase64(bytes) {

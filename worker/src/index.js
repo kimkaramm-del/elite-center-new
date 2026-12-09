@@ -2,6 +2,7 @@ import { jsonResponse, notImplementedResponse, responseHeaders } from './securit
 import { handleAdminRoute } from './routes/admin.js'
 import { handleAuthRoute } from './routes/auth.js'
 import { handleCommunityRoute } from './routes/community.js'
+import { handleSubscriptionRoute } from './routes/subscriptions.js'
 import { handleCatalogRoute } from './routes/catalog.js'
 import { ImportValidationError, importD1Bundle } from './db/import.js'
 
@@ -66,6 +67,9 @@ export default {
 
     const adminResponse = await handleAdminRoute(request, env)
     if (adminResponse) return adminResponse
+
+    const subscriptionResponse = await handleSubscriptionRoute(request, env)
+    if (subscriptionResponse) return subscriptionResponse
 
     const authResponse = await handleAuthRoute(request, env)
     if (authResponse) return authResponse

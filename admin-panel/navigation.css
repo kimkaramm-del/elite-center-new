@@ -190,3 +190,6 @@
 @media (prefers-reduced-motion: reduce) {
   .admin-nav .tab, .nav-icon, .nav-marker { transition: none !important; }
 }
+@media (min-width: 901px) {
+  .dashboard-content .summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

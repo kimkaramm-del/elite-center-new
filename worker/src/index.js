@@ -5,6 +5,7 @@ import { handleCommunityRoute } from './routes/community.js'
 import { handleSubscriptionRoute } from './routes/subscriptions.js'
 import { handleAnnouncementRoute } from './routes/announcements.js'
 import { handleRecordRoute } from './routes/records.js'
+import { handleTeacherContentRoute } from './routes/teacher-content.js'
 import { handleCatalogRoute } from './routes/catalog.js'
 import { ImportValidationError, importD1Bundle } from './db/import.js'
 
@@ -78,6 +79,9 @@ export default {
 
     const recordResponse = await handleRecordRoute(request, env)
     if (recordResponse) return recordResponse
+
+    const teacherContentResponse = await handleTeacherContentRoute(request, env)
+    if (teacherContentResponse) return teacherContentResponse
 
     const authResponse = await handleAuthRoute(request, env)
     if (authResponse) return authResponse

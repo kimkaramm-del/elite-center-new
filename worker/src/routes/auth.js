@@ -1,8 +1,11 @@
 import { jsonResponse } from '../security.js'
+import { createAccessCode, hashAccessCode, matchesAccessCode } from '../auth/access-code.js'
 import { createSession, findSession, revokeSession } from '../auth/sessions.js'
 import { createFirebaseBridge, FirebaseBridgeError } from '../services/firebase-bridge.js'
 
 const studentLifetimeSeconds = 6 * 60 * 60
+const adminLoginWindowMs = 15 * 60 * 1000
+const maximumAdminLoginAttempts = 5
 const adminLifetimeSeconds = 8 * 60 * 60
 const staffRoles = new Set(['admin', 'manager', 'teacher', 'staff', 'counselor'])
 
@@ -22,7 +25,7 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
       return await googleTeacherLogin(request, env, dependencies)
     }
     if (request.method === 'POST' && url.pathname === '/api/verify-code') {
-      return await verifyCode(request, env, dependencies)
+      return await verifyCode(request, env)
     }
     if (request.method === 'GET' && url.pathname === '/api/session') {
       return await currentSession(request, env)
@@ -49,7 +52,7 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
       return await logout(request, env, 'elite_staff_session')
     }
     if (request.method === 'POST' && url.pathname === '/api/admin/requests') {
-      return await approveRegistration(request, env, dependencies)
+      return await approveRegistration(request, env)
     }
     const teacherMatch = url.pathname.match(/^\/api\/admin\/teachers\/([^/]{1,384})$/)
     if (request.method === 'PATCH' && teacherMatch) {
@@ -62,15 +65,15 @@ export async function handleAuthRoute(request, env, dependencies = {}) {
     if (request.method === 'GET' && requestMatch) {
       return await getRequestStatus(request, env, requestMatch[1])
     }
-    if (request.method === 'POST' && url.pathname === '/api/requests') {
-      return jsonResponse(request, env, { error: 'Registration catalog is unavailable.' }, 503)
-    }
   } catch (error) {
     if (error instanceof SyntaxError) {
       return jsonResponse(request, env, { error: 'Request payload is invalid.' }, 400)
     }
     if (error instanceof RangeError) {
       return jsonResponse(request, env, { error: 'Request is too large.' }, 413)
+    }
+    if (error instanceof FirebaseBridgeError) {
+      return jsonResponse(request, env, { error: 'خدمة التحقق غير متاحة حالياً.' }, error.status)
     }
     throw error
   }
@@ -95,7 +98,7 @@ async function googleStudentLogin(request, env, dependencies) {
   `).bind(identity.uid).first()
   let subscription = null
   if (typeof payload?.instituteCode === 'string' && payload.instituteCode.trim()) {
-    subscription = await matchingSubscription(env, identity.email, payload.instituteCode, bridge)
+    subscription = await matchingSubscription(env, identity.email, payload.instituteCode)
     if (!subscription) {
       return jsonResponse(request, env, { error: 'Institute code is invalid or does not match the verified email.' }, 403)
     }
@@ -223,15 +226,14 @@ async function googleTeacherLogin(request, env, dependencies) {
   }, identity.email)
 }
 
-async function verifyCode(request, env, dependencies) {
+async function verifyCode(request, env) {
   const payload = await readJsonBody(request, 2_000)
   const email = normalizedEmail(payload?.email)
   const code = typeof payload?.code === 'string' ? payload.code.trim().toUpperCase() : ''
   if (!validEmail(email) || !/^[A-Z0-9-]{12,64}$/.test(code)) {
     return jsonResponse(request, env, { error: 'Enter a valid email and access code.' }, 400)
   }
-  const bridge = getBridge(env, dependencies)
-  const subscription = await matchingSubscription(env, email, code, bridge)
+  const subscription = await matchingSubscription(env, email, code)
   if (!subscription) return jsonResponse(request, env, { error: 'Access code is invalid.' }, 403)
   return issueStudentSession(request, env, subscription, email, {
     studentName: subscription.student_name ?? 'طالب',
@@ -293,10 +295,23 @@ async function adminLogin(request, env) {
   if (!env.ADMIN_ACCESS_CODE) {
     return jsonResponse(request, env, { error: 'Administrator login is not configured.' }, 503)
   }
+  const ip = request.headers.get('cf-connecting-ip') ?? 'unknown'
+  const timestamp = typeof env.now === 'function' ? env.now() : Date.now()
+  await env.DB.prepare('DELETE FROM admin_login_attempts WHERE attempted_at <= ?')
+    .bind(timestamp - adminLoginWindowMs).run()
+  // Record first, then count, so parallel guesses cannot slip past the limit.
+  await env.DB.prepare('INSERT INTO admin_login_attempts (ip, attempted_at) VALUES (?, ?)')
+    .bind(ip, timestamp).run()
+  const attempts = await env.DB.prepare('SELECT COUNT(*) AS total FROM admin_login_attempts WHERE ip = ?')
+    .bind(ip).first()
+  if (Number(attempts.total) > maximumAdminLoginAttempts) {
+    return jsonResponse(request, env, { error: 'محاولات كثيرة. انتظر قليلاً ثم حاول مجدداً.' }, 429)
+  }
   if (typeof payload?.code !== 'string' ||
       !constantTimeStringEqual(payload.code, env.ADMIN_ACCESS_CODE)) {
     return jsonResponse(request, env, { error: 'Invalid administrator access code.' }, 401)
   }
+  await env.DB.prepare('DELETE FROM admin_login_attempts WHERE ip = ?').bind(ip).run()
   return issueSession(request, env, {
     principalId: 'admin',
     role: 'admin',
@@ -368,7 +383,7 @@ async function logout(request, env, cookieName) {
   return response
 }
 
-async function approveRegistration(request, env, dependencies) {
+async function approveRegistration(request, env) {
   const authenticated = await requireAdmin(request, env)
   if (authenticated.response) return authenticated.response
   const payload = await readJsonBody(request, 12_000)
@@ -393,7 +408,7 @@ async function approveRegistration(request, env, dependencies) {
       return jsonResponse(request, env, { error: 'A valid email is required before approval.' }, 400)
     }
     code = createAccessCode()
-    const hashes = await getBridge(env, dependencies).hashAccessCode(code)
+    const hashes = await hashAccessCode(code)
     if (subscription) {
       await env.DB.prepare(`
         UPDATE subscriptions SET code_salt = ?, code_hash = ?, active = 1, updated_at = ?
@@ -603,13 +618,13 @@ async function activeSubscription(env, id) {
   return env.DB.prepare('SELECT * FROM subscriptions WHERE id = ? AND active = 1').bind(id).first()
 }
 
-async function matchingSubscription(env, email, code, bridge) {
+async function matchingSubscription(env, email, code) {
   if (!/^[A-Z0-9-]{12,64}$/.test(code)) return null
   const subscriptions = await env.DB.prepare(`
     SELECT * FROM subscriptions WHERE lower(email) = ? AND active = 1
   `).bind(email).all()
   for (const subscription of subscriptions.results) {
-    if (await bridge.matchesAccessCode(code, {
+    if (await matchesAccessCode(code, {
       codeSalt: subscription.code_salt,
       codeHash: subscription.code_hash,
     })) return subscription
@@ -761,12 +776,6 @@ function constantTimeStringEqual(left, right) {
 function createToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
   return encodeBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-}
-
-function createAccessCode() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-  return `ELITE-${hex.toUpperCase()}`
 }
 
 function encodeBase64(bytes) {

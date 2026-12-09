@@ -11,12 +11,17 @@ Compares exported entity IDs and relationships without printing row contents.
 
 const idFields = {
   announcements: 'id',
+  catalog_grades: 'id',
+  catalog_settings: 'id',
+  catalog_subjects: 'key',
   community_bookmarks: 'id',
   community_comments: 'id',
   community_posts: 'id',
   community_reactions: 'id',
   community_reports: 'id',
   firebase_student_links: 'firebase_uid',
+  news_items: 'id',
+  news_reactions: 'id',
   notifications: 'id',
   registration_requests: 'id',
   staff_accounts: 'id',
@@ -58,8 +63,11 @@ async function main() {
   const differences = []
 
   for (const name of entityNames) {
-    const sourceRows = source.entities[name] ?? []
-    const targetRows = target.entities[name] ?? []
+    const withKey = (rows) => name === 'catalog_subjects'
+      ? rows.map((row) => ({ ...row, key: `${row.grade_id}:${row.id}` }))
+      : rows
+    const sourceRows = withKey(source.entities[name] ?? [])
+    const targetRows = withKey(target.entities[name] ?? [])
     const field = idFields[name]
     sourceCounts[name] = sourceRows.length
     targetCounts[name] = targetRows.length

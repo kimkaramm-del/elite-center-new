@@ -9,6 +9,7 @@ import {
 } from '../db/community.js'
 import { findSession, revokeSession } from '../auth/sessions.js'
 import { jsonResponse } from '../security.js'
+import { cookieCsrfIsValid, getRequestToken } from '../auth/request.js'
 
 const postIdPattern = /^[\da-f-]{36}$/i
 
@@ -227,7 +228,7 @@ async function handlePostRoute(request, env, postId, action, authenticated) {
 }
 
 async function adminModeration(request, env, reportMatch, postMatch) {
-  const token = getToken(request, ['elite_admin_session'])
+  const token = getRequestToken(request, ['elite_admin_session'])
   const session = await findSession(env, token)
   if (session?.role !== 'admin') {
     return jsonResponse(request, env, { error: 'Administrator session is required.' }, 401)
@@ -283,7 +284,7 @@ async function adminModeration(request, env, reportMatch, postMatch) {
 }
 
 async function authenticateCommunity(request, env) {
-  const token = getToken(request, ['elite_student_session'])
+  const token = getRequestToken(request, ['elite_student_session'])
   const session = await findSession(env, token)
   if (!session) {
     return { response: jsonResponse(request, env, { error: 'Sign in to access the Community Feed.' }, 401) }
@@ -420,27 +421,6 @@ async function readJsonBody(request, maximumBytes) {
     offset += chunk.length
   }
   return JSON.parse(new TextDecoder().decode(bytes))
-}
-
-function cookieCsrfIsValid(request, env) {
-  const hasCookieAuth = request.headers.has('cookie') &&
-    !request.headers.get('authorization')?.match(/^Bearer\s+\S+$/i)
-  if (!hasCookieAuth) return true
-  const origin = request.headers.get('origin')
-  const allowedOrigins = String(env.CORS_ORIGINS ?? '').split(',').map((item) => item.trim())
-  return request.headers.get('x-elite-csrf') === '1' &&
-    request.headers.get('sec-fetch-site') === 'same-origin' &&
-    Boolean(origin && allowedOrigins.includes(origin))
-}
-
-function getToken(request, cookieNames) {
-  const bearer = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1]
-  if (bearer) return bearer
-  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
-    const [name, ...value] = part.trim().split('=')
-    if (cookieNames.includes(name)) return value.join('=')
-  }
-  return ''
 }
 
 function parseJson(value, fallback) {

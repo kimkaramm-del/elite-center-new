@@ -3,7 +3,8 @@ import { readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 export const EXPORT_FORMAT = 'elite-center-d1-export'
-export const EXPORT_VERSION = 2
+export const EXPORT_VERSION = 3
+export const LEGACY_EXPORT_VERSION = 2
 
 export const ENTITY_NAMES = [
   'announcements',
@@ -20,6 +21,15 @@ export const ENTITY_NAMES = [
   'news_reactions',
   'notifications',
   'registration_requests',
+  'reward_adjustments',
+  'reward_assignments',
+  'reward_closed_months',
+  'reward_referral_codes',
+  'reward_referrals',
+  'reward_settings',
+  'reward_settings_history',
+  'reward_statements',
+  'reward_submissions',
   'staff_accounts',
   'student_photos',
   'student_profiles',
@@ -40,7 +50,8 @@ export async function loadExportBundle(manifestPath) {
   const outputDirectory = dirname(resolvedManifestPath)
   const manifest = JSON.parse(await readFile(resolvedManifestPath, 'utf8'))
 
-  if (manifest.format !== EXPORT_FORMAT || manifest.version !== EXPORT_VERSION) {
+  if (manifest.format !== EXPORT_FORMAT ||
+      ![LEGACY_EXPORT_VERSION, EXPORT_VERSION].includes(manifest.version)) {
     throw new Error('Unsupported export manifest format or version.')
   }
   if (!manifest.entities || Array.isArray(manifest.entities) || typeof manifest.entities !== 'object') {
@@ -48,7 +59,17 @@ export async function loadExportBundle(manifestPath) {
   }
 
   const names = Object.keys(manifest.entities).sort()
-  const expectedNames = [...ENTITY_NAMES].sort()
+  const legacyNames = [
+    'announcements', 'catalog_grades', 'catalog_settings', 'catalog_subjects',
+    'community_bookmarks', 'community_comments', 'community_posts',
+    'community_reactions', 'community_reports', 'firebase_student_links',
+    'news_items', 'news_reactions', 'notifications', 'registration_requests',
+    'staff_accounts', 'student_photos', 'student_profiles', 'subscriptions',
+    'teacher_profiles',
+  ]
+  const expectedNames = (manifest.version === LEGACY_EXPORT_VERSION
+    ? legacyNames
+    : ENTITY_NAMES).slice().sort()
   if (names.length !== expectedNames.length ||
       names.some((name, index) => name !== expectedNames[index])) {
     throw new Error('Export manifest has an incomplete or unsupported entity set.')

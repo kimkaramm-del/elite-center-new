@@ -6,10 +6,11 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import Database from 'better-sqlite3'
 import { inspectPhotoBytes } from '../worker/src/db/import.js'
 import { ENTITY_NAMES, EXPORT_FORMAT, EXPORT_VERSION, sha256, stableStringify } from './d1-source-format.mjs'
+import { emptyRewards } from '../server/rewards.js'
 
 const usage = `Usage: node scripts/export-d1-source.mjs --input <sqlite-file> --output <directory> [--photos <directory>]
 
-Exports only the auth, profile, and Community Feed entities from an explicit SQLite source.
+Exports the auth, profile, catalog, news, Community Feed, and rewards entities from an explicit SQLite source.
 `
 
 async function main() {
@@ -59,6 +60,7 @@ async function main() {
       'community',
       'catalog',
       'newsReactions',
+      'rewards',
     ]) {
       const row = readValue.get(key)
       stored[key] = row ? JSON.parse(row.value) : null
@@ -75,6 +77,13 @@ async function main() {
 
 async function normalizeSource(stored, photoRoot) {
   const requests = arrayValue(stored.requests)
+  const rewardDefaults = emptyRewards()
+  const sourceRewards = objectValue(stored.rewards)
+  const rewards = {
+    ...rewardDefaults,
+    ...sourceRewards,
+    settings: { ...rewardDefaults.settings, ...objectValue(sourceRewards.settings) },
+  }
   const subscriptions = arrayValue(stored.subscriptions?.codes).map((subscription) => {
     if (typeof subscription.code === 'string') {
       throw new Error('A source institute code is still unhashed; normalize it with the existing server before exporting.')
@@ -363,6 +372,75 @@ async function normalizeSource(stored, photoRoot) {
           updated_at: nullableString(teacher.updatedAt ?? teacher.createdAt),
         }
       }),
+    reward_settings: [{
+      id: '1',
+      settings_json: stableStringify(rewards.settings).trim(),
+      settings_configured: rewards.settingsConfigured === true ? 1 : 0,
+      updated_at: latestTimestamp(arrayValue(rewards.settingsHistory).map((item) => item.effectiveAt)),
+    }],
+    reward_settings_history: arrayValue(rewards.settingsHistory).map((item) => ({
+      id: stableId('reward-settings-history', stableStringify(item)),
+      effective_at: requireString(item.effectiveAt, 'Reward settings effective date'),
+      item_json: stableStringify(item).trim(),
+    })),
+    reward_assignments: arrayValue(rewards.assignments).map((item) => ({
+      id: requireString(item.id, 'Reward assignment ID'),
+      grade_id: Number(item.gradeId),
+      subject_id: requireString(item.subjectId, 'Reward assignment subject ID'),
+      due_at: requireString(item.dueAt, 'Reward assignment due date'),
+      status: item.status === 'cancelled' ? 'cancelled' : 'published',
+      item_json: stableStringify(item).trim(),
+    })),
+    reward_submissions: arrayValue(rewards.submissions).map((item) => ({
+      id: requireString(item.id, 'Reward submission ID'),
+      assignment_id: requireString(item.assignmentId, 'Reward submission assignment ID'),
+      subscription_id: requireString(item.subscriptionId, 'Reward submission student ID'),
+      text: requireString(item.text, 'Reward submission text'),
+      submitted_at: requireString(item.submittedAt, 'Reward submission date'),
+      status: ['pending', 'approved', 'rejected'].includes(item.status) ? item.status : 'pending',
+      reviewed_at: nullableString(item.reviewedAt),
+      reviewed_by: nullableString(item.reviewedBy),
+      review_reason: nullableString(item.reviewReason) ?? '',
+    })),
+    reward_referral_codes: arrayValue(rewards.referralCodes).map((item) => ({
+      subscription_id: requireString(item.subscriptionId, 'Reward referral code owner'),
+      code: requireString(item.code, 'Reward referral code'),
+      created_at: nullableString(item.createdAt) ?? '1970-01-01T00:00:00.000Z',
+    })),
+    reward_referrals: arrayValue(rewards.referrals).map((item) => ({
+      id: requireString(item.id, 'Reward referral ID'),
+      referrer_subscription_id: requireString(item.referrerSubscriptionId, 'Reward referrer ID'),
+      referred_subscription_id: requireString(item.referredSubscriptionId, 'Reward referred student ID'),
+      referral_code: requireString(item.referralCode, 'Reward referral code'),
+      status: ['pending', 'confirmed', 'rejected'].includes(item.status) ? item.status : 'pending',
+      first_payment_at: nullableString(item.firstPaymentAt),
+      created_at: nullableString(item.createdAt) ?? '1970-01-01T00:00:00.000Z',
+      created_by: nullableString(item.createdBy) ?? 'legacy-import',
+    })),
+    reward_adjustments: arrayValue(rewards.adjustments).map((item) => ({
+      id: requireString(item.id, 'Reward adjustment ID'),
+      subscription_id: requireString(item.subscriptionId, 'Reward adjustment student ID'),
+      month: nullableString(item.month),
+      currency: ['points', 'cash', 'audit'].includes(item.currency) ? item.currency : 'audit',
+      amount: Number.isFinite(Number(item.amount)) ? Number(item.amount) : 0,
+      created_at: nullableString(item.createdAt) ?? '1970-01-01T00:00:00.000Z',
+      item_json: stableStringify(item).trim(),
+    })),
+    reward_statements: arrayValue(rewards.statements).map((item) => ({
+      id: requireString(item.id, 'Reward statement ID'),
+      subscription_id: requireString(item.subscriptionId, 'Reward statement student ID'),
+      month: requireString(item.month, 'Reward statement month'),
+      amount: Number.isFinite(Number(item.amount)) ? Number(item.amount) : 0,
+      status: ['review', 'approved', 'paid', 'expired', 'credited'].includes(item.status) ? item.status : 'review',
+      review_until: nullableString(item.reviewUntil) ?? '1970-01-01T00:00:00.000Z',
+      approved_at: nullableString(item.approvedAt),
+      item_json: stableStringify(item).trim(),
+    })),
+    reward_closed_months: [...new Set(arrayValue(rewards.closedMonths))].map((month) => ({
+      month: requireString(month, 'Closed reward month'),
+      closed_at: '1970-01-01T00:00:00.000Z',
+      closed_by: 'legacy-import',
+    })),
   }
 
   for (const name of ENTITY_NAMES) {
@@ -407,6 +485,7 @@ async function writeExport(outputPath, entities, photos, photoContents) {
       notification_devices: 'Firebase installation tokens are intentionally not exported.',
       staff_sessions: 'Ephemeral session credentials are intentionally not migrated.',
       student_sessions: 'Ephemeral session credentials are intentionally not migrated.',
+      reward_mutation_attempts: 'Short-lived rate-limit counters are intentionally not migrated.',
     },
     entities: manifestEntities,
     photos,
@@ -431,6 +510,15 @@ function entityKey(name, row) {
     news_reactions: 'id',
     notifications: 'id',
     registration_requests: 'id',
+    reward_adjustments: 'id',
+    reward_assignments: 'id',
+    reward_closed_months: 'month',
+    reward_referral_codes: 'subscription_id',
+    reward_referrals: 'id',
+    reward_settings: 'id',
+    reward_settings_history: 'id',
+    reward_statements: 'id',
+    reward_submissions: 'id',
     staff_accounts: 'id',
     student_photos: 'subscription_id',
     student_profiles: 'subscription_id',
@@ -458,6 +546,13 @@ function principalId(ownerId) {
 
 function arrayValue(value) {
   return Array.isArray(value) ? value : []
+}
+
+function latestTimestamp(values) {
+  const timestamps = values
+    .filter((value) => typeof value === 'string' && !Number.isNaN(Date.parse(value)))
+    .sort(compareStrings)
+  return timestamps.at(-1) ?? '1970-01-01T00:00:00.000Z'
 }
 
 function objectValue(value) {

@@ -7,6 +7,7 @@ import { handleAnnouncementRoute } from './routes/announcements.js'
 import { handleRecordRoute } from './routes/records.js'
 import { handleTeacherContentRoute } from './routes/teacher-content.js'
 import { handleProfileRoute } from './routes/profile.js'
+import { handleRewardRoute } from './routes/rewards.js'
 import { handleCatalogRoute } from './routes/catalog.js'
 import { ImportValidationError, importD1Bundle } from './db/import.js'
 
@@ -86,6 +87,9 @@ export default {
 
     const profileResponse = await handleProfileRoute(request, env)
     if (profileResponse) return profileResponse
+
+    const rewardResponse = await handleRewardRoute(request, env)
+    if (rewardResponse) return rewardResponse
 
     const authResponse = await handleAuthRoute(request, env)
     if (authResponse) return authResponse

@@ -53,7 +53,7 @@ function post(env, path, body) {
 function createEnv() {
   const raw = new Database(':memory:')
   raw.pragma('foreign_keys = ON')
-  for (const name of ['0001_auth_feed', '0002_catalog_news', '0003_login_attempts', '0005_marks_attendance']) {
+  for (const name of ['0001_auth_feed', '0002_catalog_news', '0003_login_attempts', '0005_marks_attendance', '0006_rewards']) {
     raw.exec(read(`../worker/migrations/${name}.sql`))
   }
   raw.exec(read('../worker/seed/catalog.sql'))

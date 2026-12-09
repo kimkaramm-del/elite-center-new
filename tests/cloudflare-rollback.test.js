@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -154,19 +155,19 @@ async function stopFallbackApi(serverProcess) {
   await exit
 }
 
+function applyAllMigrations(database) {
+  const migrationDirectory = resolve(projectDirectory, 'worker/migrations')
+  for (const name of readdirSync(migrationDirectory).filter((file) => file.endsWith('.sql')).sort()) {
+    database.exec(readFileSync(join(migrationDirectory, name), 'utf8'))
+  }
+}
+
 test('backs up and restores the synthetic imported D1 dataset', async (t) => {
   const directory = createTemporaryDirectory(t)
   const bundle = exportSyntheticBundle(directory)
   const database = new Database(join(directory, 'd1.sqlite'))
   database.pragma('foreign_keys = ON')
-  database.exec(readFileSync(
-    resolve(projectDirectory, 'worker/migrations/0001_auth_feed.sql'),
-    'utf8',
-  ))
-  database.exec(readFileSync(
-    resolve(projectDirectory, 'worker/migrations/0002_catalog_news.sql'),
-    'utf8',
-  ))
+  applyAllMigrations(database)
   try {
     await importD1Bundle(createD1Adapter(database), bundle)
     const backupPath = join(directory, 'd1-backup.sqlite')

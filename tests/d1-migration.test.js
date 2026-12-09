@@ -32,6 +32,15 @@ const entityKeyFields = {
   news_reactions: 'id',
   notifications: 'id',
   registration_requests: 'id',
+  reward_adjustments: 'id',
+  reward_assignments: 'id',
+  reward_closed_months: 'month',
+  reward_referral_codes: 'subscription_id',
+  reward_referrals: 'id',
+  reward_settings: 'id',
+  reward_settings_history: 'id',
+  reward_statements: 'id',
+  reward_submissions: 'id',
   staff_accounts: 'id',
   student_photos: 'subscription_id',
   student_profiles: 'subscription_id',
@@ -68,6 +77,13 @@ function createSourceDatabase(path, source = fixtureSource) {
     insert.run(key, JSON.stringify(value))
   }
   database.close()
+}
+
+function applyAllMigrations(database) {
+  const migrationDirectory = resolve(projectDirectory, 'worker/migrations')
+  for (const name of readdirSync(migrationDirectory).filter((file) => file.endsWith('.sql')).sort()) {
+    database.exec(readFileSync(join(migrationDirectory, name), 'utf8'))
+  }
 }
 
 function runCli(script, args) {
@@ -213,6 +229,30 @@ test('exports catalog, news, and student reactions as deterministic D1 entities'
       'news-one': ['student-a@example.test', 'student-b@example.test'],
     },
   }
+  source.rewards = {
+    settings: { cash: { attendance: 10, homework: 20, results: 30, referral: 40 },
+      points: { attendance: 1, homework: 2, results: 3, referral: 4 }, cap: 1500,
+      maxExcusedAbsences: 1 },
+    settingsConfigured: true,
+    settingsHistory: [{ effectiveAt: '2026-01-02T00:00:00.000Z', points: { attendance: 1 },
+      cash: { attendance: 10 }, changedBy: 'synthetic-admin', reason: 'Synthetic test' }],
+    assignments: [{ id: 'synthetic-reward-assignment', gradeId: 1, gradeTitle: 'Grade One Title',
+      subjectId: 'science', subject: 'Synthetic Science', title: 'Synthetic homework',
+      dueAt: '2026-01-10T23:59:59.999Z', status: 'published', createdAt: '2026-01-02T00:00:00.000Z' }],
+    submissions: [{ id: 'synthetic-reward-submission', assignmentId: 'synthetic-reward-assignment',
+      subscriptionId: 'synthetic-subscription-a', text: 'Submitted', submittedAt: '2026-01-09T12:00:00.000Z',
+      status: 'approved', reviewedAt: '2026-01-10T10:00:00.000Z', reviewedBy: 'synthetic-admin', reviewReason: '' }],
+    referralCodes: [{ subscriptionId: 'synthetic-subscription-a', code: 'SYNTHETIC1',
+      createdAt: '2026-01-02T00:00:00.000Z' }],
+    referrals: [{ id: 'synthetic-referral', referrerSubscriptionId: 'synthetic-subscription-a',
+      referredSubscriptionId: 'synthetic-subscription-b', referralCode: 'SYNTHETIC1', status: 'confirmed',
+      firstPaymentAt: '2026-01-05T00:00:00.000Z', createdAt: '2026-01-04T00:00:00.000Z', createdBy: 'synthetic-admin' }],
+    adjustments: [{ id: 'synthetic-adjustment', subscriptionId: 'synthetic-subscription-a', month: '2026-01',
+      currency: 'points', amount: 5, createdAt: '2026-01-11T00:00:00.000Z', reason: 'Synthetic adjustment' }],
+    statements: [{ id: 'synthetic-statement', subscriptionId: 'synthetic-subscription-a', month: '2026-01',
+      amount: 100, status: 'review', reviewUntil: '2026-01-20T00:00:00.000Z' }],
+    closedMonths: ['2025-12'],
+  }
 
   const exported = exportFixture(t, createTemporaryDirectory(t), source)
   const { manifest, entities } = readBundle(exported.manifestPath)
@@ -231,6 +271,15 @@ test('exports catalog, news, and student reactions as deterministic D1 entities'
     'news_reactions',
     'notifications',
     'registration_requests',
+    'reward_adjustments',
+    'reward_assignments',
+    'reward_closed_months',
+    'reward_referral_codes',
+    'reward_referrals',
+    'reward_settings',
+    'reward_settings_history',
+    'reward_statements',
+    'reward_submissions',
     'staff_accounts',
     'student_photos',
     'student_profiles',
@@ -252,6 +301,15 @@ test('exports catalog, news, and student reactions as deterministic D1 entities'
     legacySubjectField: true,
   })
   assert.deepEqual(JSON.parse(entities.catalog_settings[0].settings_json), source.catalog.settings)
+  assert.equal(entities.reward_settings[0].settings_configured, 1)
+  assert.deepEqual(JSON.parse(entities.reward_settings[0].settings_json), source.rewards.settings)
+  assert.equal(entities.reward_assignments[0].id, 'synthetic-reward-assignment')
+  assert.equal(entities.reward_submissions[0].subscription_id, 'synthetic-subscription-a')
+  assert.equal(entities.reward_referral_codes[0].code, 'SYNTHETIC1')
+  assert.equal(entities.reward_referrals[0].referred_subscription_id, 'synthetic-subscription-b')
+  assert.equal(entities.reward_adjustments[0].amount, 5)
+  assert.equal(entities.reward_statements[0].status, 'review')
+  assert.equal(entities.reward_closed_months[0].month, '2025-12')
   assert.deepEqual(JSON.parse(entities.catalog_settings[0].root_json), {
     legacyRootField: { retained: true },
   })
@@ -341,16 +399,8 @@ test('imports the same manifest without duplicates', async (t) => {
   const { manifestPath } = exported
   const bundle = withoutPhotos(readBundle(manifestPath))
   const database = new Database(':memory:')
-  const migration = readFileSync(
-    resolve(projectDirectory, 'worker/migrations/0001_auth_feed.sql'),
-    'utf8',
-  )
-  const catalogMigration = readFileSync(
-    resolve(projectDirectory, 'worker/migrations/0002_catalog_news.sql'),
-    'utf8',
-  )
   database.pragma('foreign_keys = ON')
-  database.exec(`${migration}\n${catalogMigration}`)
+  applyAllMigrations(database)
   try {
     const incompleteBundle = structuredClone(bundle)
     delete incompleteBundle.entities.announcements
@@ -395,6 +445,30 @@ test('imports the same manifest without duplicates', async (t) => {
       createHash('sha256').update(readFileSync(exported.input)).digest('hex'),
       exported.sourceHashBefore,
     )
+  } finally {
+    database.close()
+  }
+})
+
+test('imports version 2 manifests without reward entities into the current schema', async (t) => {
+  assert.ok(importModule, 'D1 importer is not implemented')
+  const exported = exportFixture(t, createTemporaryDirectory(t))
+  const bundle = withoutPhotos(readBundle(exported.manifestPath))
+  const rewardEntities = Object.keys(bundle.entities).filter((name) => name.startsWith('reward_'))
+  for (const name of rewardEntities) {
+    delete bundle.entities[name]
+    delete bundle.manifest.entities[name]
+  }
+  bundle.manifest.version = 2
+
+  const database = new Database(':memory:')
+  database.pragma('foreign_keys = ON')
+  applyAllMigrations(database)
+  try {
+    await importModule.importD1Bundle(createD1Adapter(database), bundle)
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM subscriptions').get().count, 1)
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM reward_settings').get().count, 0)
+    assert.deepEqual(database.pragma('foreign_key_check'), [])
   } finally {
     database.close()
   }
@@ -542,9 +616,7 @@ test('imports repeated subject IDs and news reactions twice without duplicates',
   const database = new Database(':memory:')
   t.after(() => database.close())
   database.pragma('foreign_keys = ON')
-  for (const name of ['0001_auth_feed', '0002_catalog_news']) {
-    database.exec(readFileSync(resolve(projectDirectory, `worker/migrations/${name}.sql`), 'utf8'))
-  }
+  applyAllMigrations(database)
   const adapter = {
     prepare: (sql) => ({ bind: (...values) => ({ run: () => database.prepare(sql).run(...values) }) }),
     batch: async (statements) => database.transaction(() => statements.map((item) => item.run()))(),

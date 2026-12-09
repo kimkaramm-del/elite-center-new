@@ -115,7 +115,7 @@ export function calculateRewardSummary({
   const approvedHomeworkCount = rewards.submissions.filter((submission) => {
     const assignment = assignmentsById.get(submission.assignmentId)
     return submission.subscriptionId === subscriptionId && submission.status === 'approved' &&
-      assignmentsById.has(assignment.id) && inMonth(assignment.dueAt, month) && submission.submittedAt <= assignment.dueAt
+      Boolean(assignment) && inMonth(assignment.dueAt, month) && submission.submittedAt <= assignment.dueAt
   }).length
   const homeworkRate = assignmentCount ? Math.min(1, approvedHomeworkCount / assignmentCount) : 0
   const monthlyMarks = marks.filter((mark) => mark.subscriptionId === subscriptionId && inMonth(mark.date, month))

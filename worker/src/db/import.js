@@ -1,5 +1,6 @@
 const format = 'elite-center-d1-export'
-const version = 2
+const version = 3
+const legacyVersion = 2
 const maxPhotoBytes = 1_500_000
 const batchSize = 100
 
@@ -137,6 +138,69 @@ const entityDefinitions = [
       'id', 'subscription_id', 'type', 'reference_id', 'text', 'read_at', 'created_at',
     ],
   },
+  {
+    name: 'reward_settings',
+    table: 'reward_settings',
+    key: 'id',
+    columns: ['id', 'settings_json', 'settings_configured', 'updated_at'],
+  },
+  {
+    name: 'reward_settings_history',
+    table: 'reward_settings_history',
+    key: 'id',
+    columns: ['id', 'effective_at', 'item_json'],
+  },
+  {
+    name: 'reward_assignments',
+    table: 'reward_assignments',
+    key: 'id',
+    columns: ['id', 'grade_id', 'subject_id', 'due_at', 'status', 'item_json'],
+  },
+  {
+    name: 'reward_submissions',
+    table: 'reward_submissions',
+    key: 'id',
+    columns: [
+      'id', 'assignment_id', 'subscription_id', 'text', 'submitted_at',
+      'status', 'reviewed_at', 'reviewed_by', 'review_reason',
+    ],
+  },
+  {
+    name: 'reward_referral_codes',
+    table: 'reward_referral_codes',
+    key: 'subscription_id',
+    columns: ['subscription_id', 'code', 'created_at'],
+  },
+  {
+    name: 'reward_referrals',
+    table: 'reward_referrals',
+    key: 'id',
+    columns: [
+      'id', 'referrer_subscription_id', 'referred_subscription_id', 'referral_code',
+      'status', 'first_payment_at', 'created_at', 'created_by',
+    ],
+  },
+  {
+    name: 'reward_adjustments',
+    table: 'reward_adjustments',
+    key: 'id',
+    columns: ['id', 'subscription_id', 'month', 'currency', 'amount', 'created_at', 'item_json'],
+  },
+  {
+    name: 'reward_statements',
+    table: 'reward_statements',
+    key: 'id',
+    columns: [
+      'id', 'subscription_id', 'month', 'amount', 'status', 'review_until',
+      'approved_at', 'item_json',
+    ],
+  },
+  {
+    name: 'reward_closed_months',
+    table: 'reward_closed_months',
+    key: 'month',
+    columns: ['month', 'closed_at', 'closed_by'],
+  },
 ]
 
 export class ImportValidationError extends Error {}
@@ -245,6 +309,35 @@ export function findRelationshipFailures(entities, photos = []) {
       }
     }
   }
+  const assignmentIds = new Set(records('reward_assignments').map(({ id }) => id))
+  for (const submission of records('reward_submissions')) {
+    if (!assignmentIds.has(submission.assignment_id)) {
+      failures.push({ entity: 'reward_submissions', id: submission.id, relationship: 'assignment_id' })
+    }
+    if (!subscriptionIds.has(submission.subscription_id)) {
+      failures.push({ entity: 'reward_submissions', id: submission.id, relationship: 'subscription_id' })
+    }
+  }
+  for (const item of records('reward_referral_codes')) {
+    if (!subscriptionIds.has(item.subscription_id)) {
+      failures.push({ entity: 'reward_referral_codes', id: item.subscription_id, relationship: 'subscription_id' })
+    }
+  }
+  for (const item of records('reward_referrals')) {
+    if (!subscriptionIds.has(item.referrer_subscription_id)) {
+      failures.push({ entity: 'reward_referrals', id: item.id, relationship: 'referrer_subscription_id' })
+    }
+    if (!subscriptionIds.has(item.referred_subscription_id)) {
+      failures.push({ entity: 'reward_referrals', id: item.id, relationship: 'referred_subscription_id' })
+    }
+  }
+  for (const name of ['reward_adjustments', 'reward_statements']) {
+    for (const item of records(name)) {
+      if (!subscriptionIds.has(item.subscription_id)) {
+        failures.push({ entity: name, id: item.id, relationship: 'subscription_id' })
+      }
+    }
+  }
   for (const notification of records('notifications')) {
     if (!subscriptionIds.has(notification.subscription_id)) {
       failures.push({ entity: 'notifications', id: notification.id, relationship: 'subscription_id' })
@@ -260,7 +353,8 @@ export function findRelationshipFailures(entities, photos = []) {
 }
 
 function validateBundle(bundle) {
-  if (bundle?.manifest?.format !== format || bundle.manifest.version !== version) {
+  if (bundle?.manifest?.format !== format ||
+      ![legacyVersion, version].includes(bundle.manifest.version)) {
     throw new ImportValidationError('Export manifest format or version is unsupported.')
   }
   if (!bundle.entities || Array.isArray(bundle.entities) || typeof bundle.entities !== 'object') {
@@ -277,7 +371,17 @@ function validateBundle(bundle) {
   }
   const manifestNames = Object.keys(bundle.manifest.entities).sort()
   const dataNames = Object.keys(bundle.entities).sort()
-  const expectedNames = [...entityDefinitions.map(({ name }) => name), 'student_photos'].sort()
+  const legacyNames = [
+    'announcements', 'catalog_grades', 'catalog_settings', 'catalog_subjects',
+    'community_bookmarks', 'community_comments', 'community_posts',
+    'community_reactions', 'community_reports', 'firebase_student_links',
+    'news_items', 'news_reactions', 'notifications', 'registration_requests',
+    'staff_accounts', 'student_photos', 'student_profiles', 'subscriptions',
+    'teacher_profiles',
+  ]
+  const expectedNames = (bundle.manifest.version === legacyVersion
+    ? legacyNames
+    : [...entityDefinitions.map(({ name }) => name), 'student_photos']).sort()
   if (manifestNames.length !== dataNames.length ||
       manifestNames.some((name, index) => name !== dataNames[index]) ||
       manifestNames.length !== expectedNames.length ||
@@ -320,8 +424,9 @@ function validateBundle(bundle) {
   }
 
   for (const definition of entityDefinitions) {
+    const records = bundle.entities[definition.name] ?? []
     const keys = new Set()
-    for (const record of bundle.entities[definition.name]) {
+    for (const record of records) {
       const parts = [definition.key].flat().map((column) => record?.[column])
       const key = JSON.stringify(parts)
       if (parts.some((part) => typeof part !== 'string' || part.length === 0) || keys.has(key)) {
